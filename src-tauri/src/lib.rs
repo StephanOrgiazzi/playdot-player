@@ -1,5 +1,6 @@
 mod audio_artwork;
 mod launch;
+mod shaders;
 mod svp;
 mod thumbnail_frame;
 #[cfg(windows)]
@@ -49,6 +50,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             audio_artwork::extract_audio_artwork,
             launch::get_startup_media_argument,
+            shaders::resolve_ambient_border_shader,
             svp::resolve_svp_integration,
             thumbnail_frame::create_thumbnail_target,
             thumbnail_frame::discard_thumbnail_frame,

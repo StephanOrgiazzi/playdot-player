@@ -13,6 +13,7 @@ export type MediaTrack = {
 
 type PlayerEnhancementState = {
   fsrEnabled: boolean;
+  ambientBorderEnabled: boolean;
   audioNormalizerEnabled: boolean;
   stereoDownmixEnabled: boolean;
   svpAvailable: boolean;
@@ -54,6 +55,7 @@ export const EMPTY_PLAYER_STATE: PlayerState = {
   audioArtworkUrl: "",
   tracks: [],
   fsrEnabled: false,
+  ambientBorderEnabled: false,
   audioNormalizerEnabled: false,
   stereoDownmixEnabled: false,
   svpAvailable: false,

@@ -132,6 +132,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
             hasMedia={props.hasMedia}
             hasVideo={props.hasVideo}
             isFsrEnabled={props.isFsrEnabled}
+            isAmbientBorderEnabled={props.isAmbientBorderEnabled}
             isAudioNormalizerEnabled={props.isAudioNormalizerEnabled}
             isStereoDownmixEnabled={props.isStereoDownmixEnabled}
             isSvpAvailable={props.isSvpAvailable}
@@ -154,6 +155,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
             selectAudioTrack={props.selectAudioTrack}
             selectSubtitleTrack={props.selectSubtitleTrack}
             toggleFsr={props.toggleFsr}
+            toggleAmbientBorder={props.toggleAmbientBorder}
             toggleAudioNormalizer={props.toggleAudioNormalizer}
             toggleStereoDownmix={props.toggleStereoDownmix}
             toggleSvp={props.toggleSvp}

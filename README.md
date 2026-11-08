@@ -96,6 +96,7 @@ Current feature set includes:
 - **Fullscreen toggle** and playback speed controls
 - **Subtitle size adjustment**
 - **`FSR` upscaling toggle**
+- **Ambient borders** that fill letterbox and pillarbox bars with a soft glow of the picture
 - **Optional `SVP` integration** when installed locally
 
 ## Architecture

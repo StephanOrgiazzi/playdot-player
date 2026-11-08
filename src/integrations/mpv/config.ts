@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { join, resolveResource, resourceDir } from "@tauri-apps/api/path";
 import { getSvpMpvInitialOptions } from "@integrations/svp/mpv";
 import type { MpvConfig } from "./libmpv-api";
@@ -19,6 +20,7 @@ import {
 type MpvResourcePaths = {
   subtitleFontsDir: string | null;
   upscaleShaderBundles: string[][];
+  ambientBorderShaderPath: string | null;
 };
 
 type MpvFeatureFlags = {
@@ -135,14 +137,16 @@ async function getBundledUpscaleShaderBundles(resourcesPath: string | null): Pro
 
 async function readMpvResourcePaths(): Promise<MpvResourcePaths> {
   const resourcesPath = await resourceDir().catch(() => null);
-  const [subtitleFontsDir, upscaleShaderBundles] = await Promise.all([
+  const [subtitleFontsDir, upscaleShaderBundles, ambientBorderShaderPath] = await Promise.all([
     resourcesPath ? join(resourcesPath, "lib", "fonts").catch(() => null) : Promise.resolve(null),
     getBundledUpscaleShaderBundles(resourcesPath),
+    invoke<string | null>("resolve_ambient_border_shader").catch(() => null),
   ]);
 
   return {
     subtitleFontsDir,
     upscaleShaderBundles,
+    ambientBorderShaderPath,
   };
 }
 

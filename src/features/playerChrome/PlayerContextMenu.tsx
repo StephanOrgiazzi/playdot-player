@@ -21,6 +21,7 @@ type PlayerContextMenuProps = {
   hasMedia: boolean;
   hasVideo: boolean;
   isFsrEnabled: boolean;
+  isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
@@ -43,6 +44,7 @@ type PlayerContextMenuProps = {
   selectAudioTrack: TrackSelectionAction;
   selectSubtitleTrack: TrackSelectionAction;
   toggleFsr: PlayerAction;
+  toggleAmbientBorder: PlayerAction;
   toggleAudioNormalizer: PlayerAction;
   toggleStereoDownmix: PlayerAction;
   toggleSvp: PlayerAction;
@@ -187,6 +189,7 @@ export const PlayerContextMenu = forwardRef<HTMLDivElement, PlayerContextMenuPro
       hasMedia,
       hasVideo,
       isFsrEnabled,
+      isAmbientBorderEnabled,
       isAudioNormalizerEnabled,
       isStereoDownmixEnabled,
       isSvpAvailable,
@@ -209,6 +212,7 @@ export const PlayerContextMenu = forwardRef<HTMLDivElement, PlayerContextMenuPro
       selectAudioTrack,
       selectSubtitleTrack,
       toggleFsr,
+      toggleAmbientBorder,
       toggleAudioNormalizer,
       toggleStereoDownmix,
       toggleSvp,
@@ -272,11 +276,13 @@ export const PlayerContextMenu = forwardRef<HTMLDivElement, PlayerContextMenuPro
           hasMedia={hasMedia}
           hasVideo={hasVideo}
           isFsrEnabled={isFsrEnabled}
+          isAmbientBorderEnabled={isAmbientBorderEnabled}
           isAudioNormalizerEnabled={isAudioNormalizerEnabled}
           isStereoDownmixEnabled={isStereoDownmixEnabled}
           isSvpAvailable={isSvpAvailable}
           isSvpEnabled={isSvpEnabled}
           toggleFsr={toggleFsr}
+          toggleAmbientBorder={toggleAmbientBorder}
           toggleAudioNormalizer={toggleAudioNormalizer}
           toggleStereoDownmix={toggleStereoDownmix}
           toggleSvp={toggleSvp}

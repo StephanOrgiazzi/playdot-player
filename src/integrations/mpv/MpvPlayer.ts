@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { command, destroy, getProperty, init, observeProperties, setProperty } from "./libmpv-api";
+import { AmbientBorder } from "./ambientBorder";
 import { isLikelyAudioSource, readAudioArtworkUrl } from "./audioArtwork";
 import { OBSERVED_PROPERTIES, clampMpvVolume } from "./constants";
 import {
@@ -37,6 +38,7 @@ export class MpvPlayer {
   private unlisten: (() => void) | null = null;
   private upscaleShaderBundles: string[][] = [];
   private appliedUpscaleShaderPaths: string[] = [];
+  private readonly ambientBorder = new AmbientBorder();
   private mediaGeneration = 0;
   private started = false;
 
@@ -134,6 +136,7 @@ export class MpvPlayer {
       this.playbackSpeedWriter.whenIdle(),
       this.absoluteSeekWriter.whenIdle(),
       this.fsrWriter.whenIdle(),
+      this.ambientBorder.whenIdle(),
       this.svpFilterWriter.whenIdle(),
     ]);
 
@@ -142,11 +145,19 @@ export class MpvPlayer {
     this.unlisten = null;
     this.upscaleShaderBundles = [];
     this.appliedUpscaleShaderPaths = [];
+    this.ambientBorder.detach();
     this.started = false;
     await Promise.all([readAudioArtworkUrl(null).catch(() => ""), setVideoViewportHidden(false)]);
-    const { audioNormalizerEnabled, stereoDownmixEnabled, svpAvailable, svpEnabled } = this.state;
+    const {
+      ambientBorderEnabled,
+      audioNormalizerEnabled,
+      stereoDownmixEnabled,
+      svpAvailable,
+      svpEnabled,
+    } = this.state;
     this.state = {
       ...EMPTY_PLAYER_STATE,
+      ambientBorderEnabled,
       audioNormalizerEnabled,
       stereoDownmixEnabled,
       svpAvailable,
@@ -183,8 +194,19 @@ export class MpvPlayer {
     );
   }
 
+  async setAmbientBorderEnabled(enabled: boolean): Promise<void> {
+    await this.setEnhancement("ambientBorderEnabled", enabled, () => this.syncAmbientBorder());
+  }
+
+  // Audio artwork hides the video with margins, which keepaspect=no would make mpv ignore.
+  private syncAmbientBorder(): Promise<void> {
+    return this.ambientBorder.sync(
+      this.state.ambientBorderEnabled && !this.state.isAudioArtworkActive,
+    );
+  }
+
   private async setEnhancement(
-    key: "stereoDownmixEnabled" | "audioNormalizerEnabled" | "svpEnabled",
+    key: "ambientBorderEnabled" | "stereoDownmixEnabled" | "audioNormalizerEnabled" | "svpEnabled",
     enabled: boolean,
     apply: () => Promise<void>,
   ): Promise<void> {
@@ -247,7 +269,10 @@ export class MpvPlayer {
 
     this.thumbnailer.setSource(isAudioSource ? null : path);
     this.prepareAudioArtworkLoad(audioArtworkUrl);
-    await setVideoViewportHidden(audioArtworkUrl.length > 0);
+    await Promise.all([
+      setVideoViewportHidden(audioArtworkUrl.length > 0),
+      this.syncAmbientBorder().catch(() => undefined),
+    ]);
     if (!this.isCurrentGeneration(generation)) {
       return;
     }
@@ -290,6 +315,7 @@ export class MpvPlayer {
     await init(config);
     this.upscaleShaderBundles = resourcePaths.upscaleShaderBundles;
     this.appliedUpscaleShaderPaths = [];
+    this.ambientBorder.attach(resourcePaths.ambientBorderShaderPath);
     this.started = true;
 
     this.state = { ...this.state, initialized: true };
@@ -298,6 +324,9 @@ export class MpvPlayer {
     this.unlisten = await observeProperties(OBSERVED_PROPERTIES, (event) => {
       if (event.name === "vf") {
         void this.svpFilterWriter.write(undefined).catch(() => undefined);
+        return;
+      }
+      if (this.ambientBorder.observe(event)) {
         return;
       }
       if (
@@ -314,6 +343,10 @@ export class MpvPlayer {
 
       this.state = nextState;
       this.emit();
+    });
+
+    await this.syncAmbientBorder().catch(() => {
+      this.update({ ambientBorderEnabled: false });
     });
   }
 

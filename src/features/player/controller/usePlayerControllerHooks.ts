@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createMediaOpenActions } from "@features/mediaOpen/actions";
 import {
+  createAmbientBorderToast,
   createFsrToast,
   createGammaToast,
   createStereoDownmixToast,
@@ -35,6 +36,7 @@ import { useAudioNormalizer } from "./useAudioNormalizer";
 import { playerCommand, runPlayerCommand } from "./playerCommand";
 
 const FSR_PREFERENCE_STORAGE_KEY = "playdot-player.player.fsr-enabled";
+const AMBIENT_BORDER_PREFERENCE_STORAGE_KEY = "playdot-player.player.ambient-border-enabled";
 const STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY = "playdot-player.player.stereo-downmix-enabled";
 const GAMMA_STEP = 1;
 
@@ -315,20 +317,25 @@ export function usePlayerEnhancementActions({
     setToast,
   });
   const isFsrEnabled = usePlayerState("fsrEnabled");
+  const isAmbientBorderEnabled = usePlayerState("ambientBorderEnabled");
   const isStereoDownmixEnabled = usePlayerState("stereoDownmixEnabled");
   const [fsrPreferenceEnabled, setFsrPreferenceEnabled] = useState<boolean>(() =>
     getPersistedBoolean(FSR_PREFERENCE_STORAGE_KEY),
   );
   const exclusiveFsrSwitch = useExclusiveTask();
+  const exclusiveAmbientBorderSwitch = useExclusiveTask();
   const exclusiveStereoDownmixSwitch = useExclusiveTask();
   const gammaLevelRef = useRef(0);
-  const preparePlayerStart = useCallback(
-    (): Promise<void> =>
+  const preparePlayerStart = useCallback(async (): Promise<void> => {
+    await Promise.all([
       player.setStereoDownmixEnabled(
         getPersistedBoolean(STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY, false),
       ),
-    [player],
-  );
+      player.setAmbientBorderEnabled(
+        getPersistedBoolean(AMBIENT_BORDER_PREFERENCE_STORAGE_KEY, false),
+      ),
+    ]);
+  }, [player]);
   const toggleFsr = useCallback((): void => {
     if (!hasMedia) {
       return;
@@ -347,6 +354,24 @@ export function usePlayerEnhancementActions({
       setError,
     );
   }, [hasMedia, player, exclusiveFsrSwitch, setError, setToast]);
+  const toggleAmbientBorder = useCallback((): void => {
+    if (!hasMedia) {
+      return;
+    }
+
+    runPlayerCommand(
+      exclusiveAmbientBorderSwitch(
+        playerCommand("Failed to toggle ambient borders", async () => {
+          const enabled = !player.getSnapshot().ambientBorderEnabled;
+          await player.setAmbientBorderEnabled(enabled);
+          setError("");
+          persistBoolean(AMBIENT_BORDER_PREFERENCE_STORAGE_KEY, enabled);
+          setToast(createAmbientBorderToast(enabled));
+        }),
+      ),
+      setError,
+    );
+  }, [hasMedia, player, exclusiveAmbientBorderSwitch, setError, setToast]);
   const adjustVolume = useCallback(
     (delta: number): void => {
       runPlayerCommand(
@@ -415,10 +440,12 @@ export function usePlayerEnhancementActions({
 
   return {
     isFsrEnabled,
+    isAmbientBorderEnabled,
     isAudioNormalizerEnabled,
     isStereoDownmixEnabled,
     preparePlayerStart,
     toggleFsr,
+    toggleAmbientBorder,
     toggleAudioNormalizer,
     toggleStereoDownmix,
     adjustVolume,

@@ -13,6 +13,7 @@ export type PlayerScreenProps = {
   toast: ToastState | null;
   isFullscreen: boolean;
   isFsrEnabled: boolean;
+  isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
@@ -36,6 +37,7 @@ export type PlayerScreenProps = {
   selectAudioTrack: TrackSelectionAction;
   selectSubtitleTrack: TrackSelectionAction;
   toggleFsr: PlayerAction;
+  toggleAmbientBorder: PlayerAction;
   toggleAudioNormalizer: PlayerAction;
   toggleStereoDownmix: PlayerAction;
   toggleSvp: PlayerAction;

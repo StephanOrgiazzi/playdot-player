@@ -159,10 +159,12 @@ export function usePlayerController(): PlayerScreenProps {
   } = useSvpIntegration({ player, setError, setToast });
   const {
     isFsrEnabled,
+    isAmbientBorderEnabled,
     isAudioNormalizerEnabled,
     isStereoDownmixEnabled,
     preparePlayerStart: preparePlayerEnhancementsStart,
     toggleFsr,
+    toggleAmbientBorder,
     toggleAudioNormalizer,
     toggleStereoDownmix,
     adjustVolume,
@@ -309,6 +311,7 @@ export function usePlayerController(): PlayerScreenProps {
     toast,
     isFullscreen,
     isFsrEnabled,
+    isAmbientBorderEnabled,
     isAudioNormalizerEnabled,
     isStereoDownmixEnabled,
     isSvpAvailable,
@@ -332,6 +335,7 @@ export function usePlayerController(): PlayerScreenProps {
     selectAudioTrack,
     selectSubtitleTrack,
     toggleFsr,
+    toggleAmbientBorder,
     toggleAudioNormalizer,
     toggleStereoDownmix,
     toggleSvp,

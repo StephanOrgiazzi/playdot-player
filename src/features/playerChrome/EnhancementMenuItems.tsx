@@ -7,11 +7,13 @@ type EnhancementMenuItemsProps = {
   hasMedia: boolean;
   hasVideo: boolean;
   isFsrEnabled: boolean;
+  isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
   isSvpEnabled: boolean;
   toggleFsr: PlayerAction;
+  toggleAmbientBorder: PlayerAction;
   toggleAudioNormalizer: PlayerAction;
   toggleStereoDownmix: PlayerAction;
   toggleSvp: PlayerAction;
@@ -22,11 +24,13 @@ export function EnhancementMenuItems({
   hasMedia,
   hasVideo,
   isFsrEnabled,
+  isAmbientBorderEnabled,
   isAudioNormalizerEnabled,
   isStereoDownmixEnabled,
   isSvpAvailable,
   isSvpEnabled,
   toggleFsr,
+  toggleAmbientBorder,
   toggleAudioNormalizer,
   toggleStereoDownmix,
   toggleSvp,
@@ -40,6 +44,17 @@ export function EnhancementMenuItems({
           shortcut="U"
           onClick={(): void => runAction(toggleFsr)}
           icon={isFsrEnabled ? <PlayerIcon name="check" className="icon icon--xs" /> : null}
+        />
+      ) : null}
+      {hasVideo ? (
+        <MenuActionItem
+          label="Ambient Borders"
+          role="menuitemcheckbox"
+          ariaChecked={isAmbientBorderEnabled}
+          onClick={(): void => runAction(toggleAmbientBorder)}
+          icon={
+            isAmbientBorderEnabled ? <PlayerIcon name="check" className="icon icon--xs" /> : null
+          }
         />
       ) : null}
       {hasVideo ? (

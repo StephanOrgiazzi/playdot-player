@@ -104,7 +104,8 @@ $requiredRuntimeFiles = @(
   (Join-Path $libDirectory 'libmpv-wrapper.dll'),
   (Join-Path $libDirectory 'libmpv-2.dll'),
   (Join-Path $shaderDirectory 'FSR.glsl'),
-  (Join-Path $shaderDirectory 'adaptive-luma-ultra.glsl')
+  (Join-Path $shaderDirectory 'adaptive-luma-ultra.glsl'),
+  (Join-Path $shaderDirectory 'ambient-border.glsl')
 )
 foreach ($requiredRuntimeFile in $requiredRuntimeFiles) {
   if (-not (Test-Path -LiteralPath $requiredRuntimeFile -PathType Leaf)) {
@@ -195,6 +196,7 @@ try {
     'lib\libmpv-2.dll',
     'shaders\FSR.glsl',
     'shaders\adaptive-luma-ultra.glsl',
+    'shaders\ambient-border.glsl',
     'AppxManifest.xml'
   )) {
     $verifiedPath = Join-Path $verificationRoot $packagedFile

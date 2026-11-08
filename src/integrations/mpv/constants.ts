@@ -1,5 +1,6 @@
 import type { MpvObservableProperty } from "./libmpv-api";
 import { DEFAULT_PLAYER_VOLUME } from "@features/player/model/playerState";
+import { AMBIENT_BORDER_OBSERVED_PROPERTIES } from "./ambientBorder";
 
 export const MPV_VOLUME_MAX = 150;
 export const MPV_VOLUME_DEFAULT = DEFAULT_PLAYER_VOLUME;
@@ -42,6 +43,7 @@ export const OBSERVED_PROPERTIES = [
   ["sid", "int64", "none"],
   ["track-list", "node"],
   ["vf", "string"],
+  ...AMBIENT_BORDER_OBSERVED_PROPERTIES,
 ] as const satisfies MpvObservableProperty[];
 
 export function clampMpvVolume(value: number): number {

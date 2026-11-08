@@ -48,6 +48,10 @@ export function createFsrToast(enabled: boolean): ToastState {
   return createToast(enabled ? "Upscale ON" : "Upscale OFF");
 }
 
+export function createAmbientBorderToast(enabled: boolean): ToastState {
+  return createToast(enabled ? "Ambient Borders ON" : "Ambient Borders OFF");
+}
+
 export function createStereoDownmixToast(enabled: boolean): ToastState {
   return createToast(enabled ? "Stereo Downmix ON" : "Stereo Downmix OFF");
 }
