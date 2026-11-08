@@ -51,6 +51,7 @@ pub fn run() {
             audio_artwork::extract_audio_artwork,
             launch::get_startup_media_argument,
             shaders::resolve_ambient_border_shader,
+            shaders::resolve_upscale_shaders,
             svp::resolve_svp_integration,
             thumbnail_frame::create_thumbnail_target,
             thumbnail_frame::discard_thumbnail_frame,

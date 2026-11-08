@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { join, resolveResource, resourceDir } from "@tauri-apps/api/path";
+import { join, resourceDir } from "@tauri-apps/api/path";
 import { getSvpMpvInitialOptions } from "@integrations/svp/mpv";
 import type { MpvConfig } from "./libmpv-api";
 import {
@@ -19,7 +19,7 @@ import {
 
 type MpvResourcePaths = {
   subtitleFontsDir: string | null;
-  upscaleShaderBundles: string[][];
+  upscaleShaderPaths: readonly string[];
   ambientBorderShaderPath: string | null;
 };
 
@@ -45,7 +45,6 @@ type MpvThumbnailSeek = {
 export const AUDIO_NORMALIZER_FILTER = "lavfi=[loudnorm=I=-16:TP=-1.5:LRA=11]";
 
 const NETWORK_SOURCE_PROTOCOLS = /^(?:https?|ftp|ftps|rtmps?|rtsp|rtsps|srt|udp|tcp|smb):\/\//i;
-const UPSCALE_SHADER_FALLBACK_DIRECTORIES = [["lib", "shaders"], ["shaders"], ["_up_", "shaders"]];
 
 const MPV_STREAM_LOAD_OPTIONS = {
   cache: "yes",
@@ -98,54 +97,17 @@ export function getStereoDownmixMpvOptions(
   };
 }
 
-async function getUpscaleShaderCandidates(
-  resourcesPath: string,
-  filename: string,
-): Promise<string[]> {
-  const candidates = await Promise.all(
-    UPSCALE_SHADER_FALLBACK_DIRECTORIES.map((segments) =>
-      join(resourcesPath, ...segments, filename).catch(() => null),
-    ),
-  );
-
-  return [...new Set(candidates.filter((candidate): candidate is string => candidate !== null))];
-}
-
-async function getBundledUpscaleShaderBundles(resourcesPath: string | null): Promise<string[][]> {
-  const [resolvedFsrPath, resolvedAdaptiveLumaPath] = await Promise.all([
-    resolveResource("../shaders/FSR.glsl").catch(() => null),
-    resolveResource("../shaders/adaptive-luma-ultra.glsl").catch(() => null),
-  ]);
-
-  if (resolvedFsrPath && resolvedAdaptiveLumaPath) {
-    return [[resolvedFsrPath, resolvedAdaptiveLumaPath]];
-  }
-
-  if (!resourcesPath) {
-    return [];
-  }
-
-  const [fsrCandidates, adaptiveLumaCandidates] = await Promise.all([
-    getUpscaleShaderCandidates(resourcesPath, "FSR.glsl"),
-    getUpscaleShaderCandidates(resourcesPath, "adaptive-luma-ultra.glsl"),
-  ]);
-
-  return fsrCandidates.flatMap((fsrPath) =>
-    adaptiveLumaCandidates.map((adaptiveLumaPath) => [fsrPath, adaptiveLumaPath]),
-  );
-}
-
 async function readMpvResourcePaths(): Promise<MpvResourcePaths> {
   const resourcesPath = await resourceDir().catch(() => null);
-  const [subtitleFontsDir, upscaleShaderBundles, ambientBorderShaderPath] = await Promise.all([
+  const [subtitleFontsDir, upscaleShaderPaths, ambientBorderShaderPath] = await Promise.all([
     resourcesPath ? join(resourcesPath, "lib", "fonts").catch(() => null) : Promise.resolve(null),
-    getBundledUpscaleShaderBundles(resourcesPath),
+    invoke<string[] | null>("resolve_upscale_shaders").catch(() => null),
     invoke<string | null>("resolve_ambient_border_shader").catch(() => null),
   ]);
 
   return {
     subtitleFontsDir,
-    upscaleShaderBundles,
+    upscaleShaderPaths: upscaleShaderPaths ?? [],
     ambientBorderShaderPath,
   };
 }

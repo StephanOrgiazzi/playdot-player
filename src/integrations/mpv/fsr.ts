@@ -33,10 +33,16 @@ const rollBackShaders = (shaderPaths: readonly string[]) =>
     { discard: true },
   );
 
-const applyShaderBundle = Effect.fn("Fsr.applyShaderBundle")(function* (bundle: string[]) {
+export const enableFsrShaders = Effect.fn("Fsr.enableShaders")(function* (
+  shaderPaths: readonly string[],
+) {
+  if (shaderPaths.length === 0) {
+    return yield* new FsrShaderError({ cause: new Error("FSR shader resource is unavailable") });
+  }
+
   const appliedShaderPaths: string[] = [];
   return yield* Effect.forEach(
-    bundle,
+    shaderPaths,
     (shaderPath) =>
       changeShaderList("append", shaderPath).pipe(
         Effect.tap(() =>
@@ -51,16 +57,6 @@ const applyShaderBundle = Effect.fn("Fsr.applyShaderBundle")(function* (bundle: 
     Effect.catch((error) =>
       rollBackShaders(appliedShaderPaths).pipe(Effect.andThen(Effect.fail(error))),
     ),
-  );
-});
-
-export const enableFsrShaders = Effect.fn("Fsr.enableShaders")(function* (
-  shaderBundles: string[][],
-) {
-  return yield* shaderBundles.reduce<Effect.Effect<string[], FsrShaderError>>(
-    (previousAttempt, bundle) =>
-      previousAttempt.pipe(Effect.catch(() => applyShaderBundle(bundle))),
-    Effect.fail(new FsrShaderError({ cause: new Error("FSR shader resource is unavailable") })),
   );
 });
 

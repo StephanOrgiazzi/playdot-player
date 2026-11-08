@@ -36,7 +36,7 @@ export class MpvPlayer {
   private readonly listeners = new Set<PlayerListener>();
   private emitFrameId: number | null = null;
   private unlisten: (() => void) | null = null;
-  private upscaleShaderBundles: string[][] = [];
+  private upscaleShaderPaths: readonly string[] = [];
   private appliedUpscaleShaderPaths: string[] = [];
   private readonly ambientBorder = new AmbientBorder();
   private mediaGeneration = 0;
@@ -143,7 +143,7 @@ export class MpvPlayer {
     this.clearPendingEmit();
     this.unlisten?.();
     this.unlisten = null;
-    this.upscaleShaderBundles = [];
+    this.upscaleShaderPaths = [];
     this.appliedUpscaleShaderPaths = [];
     this.ambientBorder.detach();
     this.started = false;
@@ -242,7 +242,7 @@ export class MpvPlayer {
 
     if (enabled) {
       this.appliedUpscaleShaderPaths = await Effect.runPromise(
-        enableFsrShaders(this.upscaleShaderBundles),
+        enableFsrShaders(this.upscaleShaderPaths),
       );
     } else {
       await Effect.runPromise(disableFsrShaders(this.appliedUpscaleShaderPaths));
@@ -313,7 +313,7 @@ export class MpvPlayer {
       svpAvailable: this.state.svpAvailable,
     });
     await init(config);
-    this.upscaleShaderBundles = resourcePaths.upscaleShaderBundles;
+    this.upscaleShaderPaths = resourcePaths.upscaleShaderPaths;
     this.appliedUpscaleShaderPaths = [];
     this.ambientBorder.attach(resourcePaths.ambientBorderShaderPath);
     this.started = true;
