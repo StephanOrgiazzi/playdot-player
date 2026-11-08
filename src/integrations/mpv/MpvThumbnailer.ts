@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { Effect, Fiber, Option, Schedule, Schema } from "effect";
+import { Deferred, Effect, Fiber, Option, Queue, Schedule, Schema } from "effect";
 import { createMpvThumbnailConfig, getMpvLoadOptionsForSource } from "./config";
 import { command, destroy, init } from "./libmpv-api";
 
@@ -7,7 +7,7 @@ import { command, destroy, init } from "./libmpv-api";
 const THUMBNAIL_WINDOW_LABEL = "thumbnail-worker";
 const EXACT_SEEK_DELAY_MS = 120;
 const FRAME_POLL_INTERVAL_MS = 18;
-const MAX_FRAME_POLLS = 20;
+const MAX_FRAME_POLLS = 40;
 const framePollSchedule = Schedule.spaced(FRAME_POLL_INTERVAL_MS).pipe(
   Schedule.upTo({ times: MAX_FRAME_POLLS - 1 }),
 );
@@ -24,11 +24,30 @@ interface ThumbnailTarget extends Schema.Schema.Type<typeof ThumbnailTarget> {}
 type PendingSeek = {
   seconds: number;
   exact: boolean;
-  revision: number;
+  requestId: number;
 };
 
-type WorkerPreparation = "existing" | "started";
+type WorkerState =
+  | { readonly status: "stopped" }
+  | {
+      readonly status: "starting";
+      readonly source: string;
+      readonly target: ThumbnailTarget;
+      readonly mpvInitialized: boolean;
+    }
+  | { readonly status: "ready"; readonly source: string; readonly target: ThumbnailTarget };
+
+type HoverState =
+  | { readonly status: "inactive" }
+  | { readonly status: "active"; readonly id: number; readonly pending: PendingSeek | null };
+
 type ThumbnailListener = (url: string) => void;
+
+type Wakeup = Deferred.Deferred<void> | undefined;
+
+type ReconcileStep =
+  | { readonly kind: "shutdown" }
+  | { readonly kind: "render"; readonly seek: PendingSeek };
 
 class ThumbnailError extends Schema.TaggedError<ThumbnailError>()("MpvThumbnailer.Error", {
   operation: Schema.String,
@@ -52,24 +71,31 @@ const attempt = Effect.fn("MpvThumbnailer.attempt")(
 const reportError = (error: ThumbnailError): Effect.Effect<void> =>
   Effect.logError(`Thumbnail ${error.operation} failed`, error.cause);
 
+const ignoreFailure = <A>(effect: Effect.Effect<A, ThumbnailError>): Effect.Effect<void> =>
+  effect.pipe(
+    Effect.matchEffect({
+      onFailure: reportError,
+      onSuccess: () => Effect.void,
+    }),
+  );
+
 const decodeThumbnailTarget = Schema.decodeUnknownEffect(ThumbnailTarget);
 const decodeBoolean = Schema.decodeUnknownEffect(Schema.Boolean);
 
 export class MpvThumbnailer {
   private source: string | null = null;
-  private startedSource: string | null = null;
-  private target: ThumbnailTarget | null = null;
+  private worker: WorkerState = { status: "stopped" };
+  private hover: HoverState = { status: "inactive" };
   private readonly listeners = new Set<ThumbnailListener>();
   private currentUrl = "";
-  private active = false;
-  private pendingSeek: PendingSeek | null = null;
-  private workerStarted = false;
+  private nextRequestId = 0;
+  private frameSerial = 0;
   private exactSeekFiber: Fiber.Fiber<void> | null = null;
-  private renderFiber: Fiber.Fiber<void> | null = null;
-  private frameRevision = 0;
-  private requestRevision = 0;
-  private lifecycleToken = 0;
-  private teardown: Promise<void> = Promise.resolve();
+  private readonly wakeups = Effect.runSync(Queue.unbounded<Wakeup>());
+
+  constructor() {
+    Effect.runFork(this.reconcileWorker());
+  }
 
   subscribe(listener: ThumbnailListener): () => void {
     this.listeners.add(listener);
@@ -85,9 +111,8 @@ export class MpvThumbnailer {
     }
 
     this.source = source;
-    this.lifecycleToken += 1;
     this.clear();
-    this.queueTeardown();
+    this.reconcile();
   }
 
   request(seconds: number): void {
@@ -96,27 +121,27 @@ export class MpvThumbnailer {
     }
 
     const normalizedSeconds = Math.max(0, seconds);
-    const revision = ++this.requestRevision;
-    this.active = true;
-    this.pendingSeek = { seconds: normalizedSeconds, exact: false, revision };
-    this.scheduleExactSeek(normalizedSeconds, revision);
-    this.startRender();
+    const id = ++this.nextRequestId;
+    this.hover = {
+      status: "active",
+      id,
+      pending: { seconds: normalizedSeconds, exact: false, requestId: id },
+    };
+    this.scheduleExactSeek(normalizedSeconds, id);
+    this.reconcile();
   }
 
   clear(): void {
-    this.requestRevision += 1;
-    this.active = false;
-    this.pendingSeek = null;
+    this.hover = { status: "inactive" };
     this.interruptExactSeek();
     this.emit("");
   }
 
   async stop(): Promise<void> {
-    this.source = null;
-    this.lifecycleToken += 1;
-    this.clear();
-    this.queueTeardown();
-    await this.teardown;
+    this.setSource(null);
+    const reconciled = Deferred.makeUnsafe<void>();
+    Queue.offerUnsafe(this.wakeups, reconciled);
+    await Effect.runPromise(Deferred.await(reconciled));
   }
 
   private emit(url: string): void {
@@ -130,18 +155,25 @@ export class MpvThumbnailer {
     }
   }
 
-  private scheduleExactSeek(seconds: number, revision: number): void {
+  private isCurrentRequest(requestId: number): boolean {
+    return this.hover.status === "active" && this.hover.id === requestId;
+  }
+
+  private scheduleExactSeek(seconds: number, requestId: number): void {
     this.interruptExactSeek();
     const fiber = Effect.runFork(
       Effect.sync(() => {
         if (this.exactSeekFiber === fiber) {
           this.exactSeekFiber = null;
         }
-        if (!this.active || revision !== this.requestRevision) {
+        if (this.hover.status !== "active" || this.hover.id !== requestId) {
           return;
         }
-        this.pendingSeek = { seconds, exact: true, revision };
-        this.startRender();
+        this.hover = {
+          ...this.hover,
+          pending: { seconds, exact: true, requestId },
+        };
+        this.reconcile();
       }).pipe(Effect.delay(EXACT_SEEK_DELAY_MS)),
     );
     this.exactSeekFiber = fiber;
@@ -154,60 +186,87 @@ export class MpvThumbnailer {
     }
   }
 
-  private startRender(): void {
-    if (this.renderFiber) {
-      return;
-    }
-
-    const render = this.flush().pipe(
-      Effect.matchEffect({
-        onFailure: reportError,
-        onSuccess: () => Effect.void,
-      }),
-      Effect.ensuring(
-        Effect.sync(() => {
-          this.renderFiber = null;
-          if (this.pendingSeek && this.active) {
-            this.startRender();
-          }
-        }),
-      ),
+  private workerNeedsShutdown(): boolean {
+    return (
+      this.worker.status === "starting" ||
+      (this.worker.status === "ready" && this.worker.source !== this.source)
     );
-    this.renderFiber = Effect.runFork(render);
   }
 
-  private readonly flush = Effect.fn("MpvThumbnailer.flush")(() =>
+  private takePendingSeek(): PendingSeek | null {
+    if (this.hover.status !== "active" || !this.hover.pending || !this.source) {
+      return null;
+    }
+
+    const pending = this.hover.pending;
+    this.hover = { ...this.hover, pending: null };
+    return pending;
+  }
+
+  private reconcile(): void {
+    Queue.offerUnsafe(this.wakeups, undefined);
+  }
+
+  private nextReconcileStep(): ReconcileStep | null {
+    if (this.workerNeedsShutdown()) {
+      return { kind: "shutdown" };
+    }
+
+    const seek = this.takePendingSeek();
+    return seek ? { kind: "render", seek } : null;
+  }
+
+  private reconcileWorker(): Effect.Effect<never> {
+    return Effect.forever(
+      Queue.takeAll(this.wakeups).pipe(
+        Effect.flatMap((wakeups) =>
+          this.reconcileLoop().pipe(
+            Effect.catchCause((cause) => Effect.logError("Thumbnail reconciliation failed", cause)),
+            Effect.andThen(
+              Effect.forEach(
+                wakeups,
+                (reconciled) =>
+                  reconciled ? Deferred.succeed(reconciled, undefined) : Effect.void,
+                { discard: true },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  private readonly reconcileLoop = Effect.fn("MpvThumbnailer.reconcile")(() =>
     Effect.gen({ self: this }, function* () {
-      while (this.pendingSeek) {
-        const pending = this.pendingSeek;
-        this.pendingSeek = null;
-        const token = this.lifecycleToken;
-        const url = yield* this.renderFrame(pending, token);
-        if (
-          url &&
-          this.active &&
-          token === this.lifecycleToken &&
-          pending.revision === this.requestRevision
-        ) {
-          this.emit(url);
+      let step = this.nextReconcileStep();
+      while (step) {
+        if (step.kind === "shutdown") {
+          yield* this.shutdownWorker();
+        } else {
+          const { seek } = step;
+          const url = yield* this.renderFrame(seek).pipe(
+            Effect.catch((error) => reportError(error).pipe(Effect.as(null))),
+          );
+          if (url && this.isCurrentRequest(seek.requestId)) {
+            this.emit(url);
+          }
         }
-        if (token !== this.lifecycleToken) {
-          return;
-        }
+        step = this.nextReconcileStep();
       }
     }),
   );
 
   private readonly renderFrame = Effect.fn("MpvThumbnailer.renderFrame")(
-    (pending: PendingSeek, token: number): Effect.Effect<string | null, ThumbnailError> =>
+    (pending: PendingSeek): Effect.Effect<string | null, ThumbnailError> =>
       Effect.gen({ self: this }, function* () {
-        const preparation = yield* this.ensureStarted(token, pending);
-        if (!preparation || !this.target) {
+        const source = this.source;
+        if (!source) {
           return null;
         }
 
-        const target = this.target;
-        if (preparation === "existing") {
+        let target: ThumbnailTarget;
+        if (this.worker.status === "ready") {
+          target = this.worker.target;
           yield* attempt("frame discard", () =>
             invoke("discard_thumbnail_frame", { rawPath: target.rawPath }),
           );
@@ -218,10 +277,17 @@ export class MpvThumbnailer {
               THUMBNAIL_WINDOW_LABEL,
             ),
           );
+        } else {
+          target = yield* this.startWorker(source, pending);
         }
 
+        const isStillWanted = (): boolean =>
+          this.hover.status === "active" &&
+          this.worker.status === "ready" &&
+          this.worker.source === this.source;
+
         const pollFrame = Effect.gen({ self: this }, function* () {
-          if (!this.active || token !== this.lifecycleToken) {
+          if (!isStillWanted()) {
             return Option.some<string | null>(null);
           }
 
@@ -238,9 +304,9 @@ export class MpvThumbnailer {
             ),
           );
           if (ready) {
-            this.frameRevision += 1;
+            this.frameSerial += 1;
             return Option.some<string | null>(
-              `${convertFileSrc(target.imagePath)}?frame=${this.frameRevision}`,
+              `${convertFileSrc(target.imagePath)}?frame=${this.frameSerial}`,
             );
           }
 
@@ -248,36 +314,19 @@ export class MpvThumbnailer {
         });
 
         const result = yield* pollFrame.pipe(
-          Effect.delay(FRAME_POLL_INTERVAL_MS),
           Effect.repeat({
             schedule: framePollSchedule,
             until: Option.isSome,
           }),
+          Effect.delay(FRAME_POLL_INTERVAL_MS),
         );
         return Option.getOrNull(result);
       }),
   );
 
-  private readonly ensureStarted = Effect.fn("MpvThumbnailer.ensureStarted")(
-    (
-      token: number,
-      initialSeek: PendingSeek,
-    ): Effect.Effect<WorkerPreparation | null, ThumbnailError> =>
+  private readonly startWorker = Effect.fn("MpvThumbnailer.startWorker")(
+    (source: string, initialSeek: PendingSeek): Effect.Effect<ThumbnailTarget, ThumbnailError> =>
       Effect.gen({ self: this }, function* () {
-        const source = this.source;
-        const pendingTeardown = this.teardown;
-        if (!source || token !== this.lifecycleToken) {
-          return null;
-        }
-        if (this.startedSource === source && this.target) {
-          return "existing";
-        }
-
-        yield* Effect.promise(() => pendingTeardown);
-        if (source !== this.source || token !== this.lifecycleToken) {
-          return null;
-        }
-
         const targetPayload = yield* attempt("target creation", () =>
           invoke<ThumbnailTarget>("create_thumbnail_target"),
         );
@@ -286,28 +335,12 @@ export class MpvThumbnailer {
             (cause) => new ThumbnailError({ operation: "target response decoding", cause }),
           ),
         );
-        this.target = target;
-        yield* this.startWorker(source, target, initialSeek).pipe(
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              this.queueTeardown();
-            }),
-          ),
-        );
-        if (source !== this.source || token !== this.lifecycleToken) {
-          return null;
-        }
-        this.startedSource = source;
-        return "started";
-      }),
-  );
+        this.worker = { status: "starting", source, target, mpvInitialized: false };
 
-  private readonly startWorker = Effect.fn("MpvThumbnailer.startWorker")(
-    (source: string, target: ThumbnailTarget, initialSeek: PendingSeek) =>
-      Effect.gen({ self: this }, function* () {
         const config = createMpvThumbnailConfig(target, initialSeek);
         yield* attempt("worker initialization", () => init(config, THUMBNAIL_WINDOW_LABEL));
-        this.workerStarted = true;
+        this.worker = { status: "starting", source, target, mpvInitialized: true };
+
         const loadOptions = getMpvLoadOptionsForSource(source, "thumbnail");
         yield* attempt("media loading", () =>
           command(
@@ -316,52 +349,30 @@ export class MpvThumbnailer {
             THUMBNAIL_WINDOW_LABEL,
           ),
         );
+        this.worker = { status: "ready", source, target };
+        return target;
       }),
   );
 
-  private queueTeardown(): void {
-    this.startedSource = null;
-    const previousTeardown = this.teardown;
-    const activeRender = this.renderFiber;
-    const teardown = Effect.gen({ self: this }, function* () {
-      yield* Effect.promise(() => previousTeardown);
-      if (activeRender) {
-        yield* Fiber.await(activeRender);
+  private readonly shutdownWorker = Effect.fn("MpvThumbnailer.shutdownWorker")(() =>
+    Effect.gen({ self: this }, function* () {
+      const worker = this.worker;
+      this.worker = { status: "stopped" };
+      if (worker.status === "stopped") {
+        return;
       }
-      yield* this.destroyWorker();
-    });
-    this.teardown = Effect.runPromise(teardown);
-  }
 
-  private readonly destroyWorker = Effect.fn("MpvThumbnailer.destroyWorker")(() => {
-    const target = this.target;
-    this.target = null;
-    this.startedSource = null;
-
-    const destroyWorker = this.workerStarted
-      ? attempt("worker shutdown", () => destroy(THUMBNAIL_WINDOW_LABEL)).pipe(
-          Effect.matchEffect({
-            onFailure: reportError,
-            onSuccess: () => Effect.void,
-          }),
-        )
-      : Effect.void;
-    this.workerStarted = false;
-
-    const removeTarget = target
-      ? attempt("target removal", () =>
+      if (worker.status === "ready" || worker.mpvInitialized) {
+        yield* ignoreFailure(attempt("worker shutdown", () => destroy(THUMBNAIL_WINDOW_LABEL)));
+      }
+      yield* ignoreFailure(
+        attempt("target removal", () =>
           invoke("remove_thumbnail_target", {
-            rawPath: target.rawPath,
-            imagePath: target.imagePath,
+            rawPath: worker.target.rawPath,
+            imagePath: worker.target.imagePath,
           }),
-        ).pipe(
-          Effect.matchEffect({
-            onFailure: reportError,
-            onSuccess: () => Effect.void,
-          }),
-        )
-      : Effect.void;
-
-    return destroyWorker.pipe(Effect.andThen(removeTarget));
-  });
+        ),
+      );
+    }),
+  );
 }

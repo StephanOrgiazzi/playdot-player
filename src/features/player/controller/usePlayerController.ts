@@ -11,7 +11,7 @@ import { useGlobalShortcuts } from "@features/shortcuts/useGlobalShortcuts";
 import type { ToastState } from "@features/toaster/types";
 import { useToastAutoHide } from "@features/toaster/useToastEffects";
 import { useSvpIntegration } from "@integrations/svp/useSvpIntegration";
-import { player } from "./playerSession";
+import { player, usePlayerState } from "./playerSession";
 import { usePlayerActions } from "./usePlayerActions";
 import {
   useMediaOpenActions,
@@ -150,9 +150,9 @@ export function usePlayerController(): PlayerScreenProps {
     paused: isControlDockHovered,
     delayMs: AUTO_HIDE_DELAY_MS,
   });
+  const isSvpAvailable = usePlayerState("svpAvailable");
+  const isSvpEnabled = usePlayerState("svpEnabled");
   const {
-    isSvpAvailable,
-    isSvpEnabled,
     isSwitchingSvp,
     preparePlayerStart,
     toggleSvp: toggleSvpTask,

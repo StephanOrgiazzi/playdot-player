@@ -10,7 +10,6 @@ import { formatTime } from "@shared/lib/format";
 import type { PlayerControlsProps } from "../model/types";
 
 const POINTER_NATIVE_CHANGE_BLOCK_MS = 80;
-// A committed seek that mpv never confirms (failure, stream stall) must not pin the slider.
 const SEEK_CONFIRMATION_TIMEOUT_MS = 3000;
 
 export type TimelinePreview = {
