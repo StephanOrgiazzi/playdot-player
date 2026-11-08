@@ -1,10 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 import { Effect, Schema } from "effect";
 import { createSvpToast } from "@features/toaster/messages";
 import type { ToastState } from "@features/toaster/types";
 import type { MpvPlayer } from "@integrations/mpv/MpvPlayer";
 import { getPersistedBoolean, persistBoolean } from "@shared/lib/persistedBoolean";
+import { useObservedExclusiveTask } from "@shared/lib/useExclusiveTask";
 
 type SvpIntegrationState = {
   available: boolean;
@@ -18,8 +19,6 @@ type UseSvpIntegrationOptions = {
 };
 
 type UseSvpIntegrationResult = {
-  isSvpAvailable: boolean;
-  isSvpEnabled: boolean;
   isSwitchingSvp: boolean;
   preparePlayerStart: () => Promise<void>;
   toggleSvp: () => Promise<void>;
@@ -63,67 +62,49 @@ export function useSvpIntegration({
   setError,
   setToast,
 }: UseSvpIntegrationOptions): UseSvpIntegrationResult {
-  const [svpPreferenceEnabled, setSvpPreferenceEnabled] = useState<boolean>(() =>
-    getPersistedBoolean(SVP_PREFERENCE_STORAGE_KEY),
-  );
-  const [isSvpAvailable, setIsSvpAvailable] = useState(false);
-  const [isSvpEnabled, setIsSvpEnabled] = useState(false);
-  const [isSwitchingSvp, setIsSwitchingSvp] = useState(false);
-  const isSwitchingSvpRef = useRef(false);
+  const { isRunning: isSwitchingSvp, exclusive } = useObservedExclusiveTask();
 
   const applySvpPreference = useCallback(
     async (requestedEnabled: boolean): Promise<SvpIntegrationState> => {
       const resolved = await resolveSvpIntegration(requestedEnabled);
       player.setSvpAvailable(resolved.available);
       await player.setSvpEnabled(resolved.enabled);
-      setIsSvpAvailable(resolved.available);
-      setIsSvpEnabled(resolved.enabled);
       return resolved;
     },
     [player],
   );
 
   const preparePlayerStart = useCallback(async (): Promise<void> => {
-    await applySvpPreference(svpPreferenceEnabled);
-  }, [applySvpPreference, svpPreferenceEnabled]);
+    await applySvpPreference(getPersistedBoolean(SVP_PREFERENCE_STORAGE_KEY));
+  }, [applySvpPreference]);
 
-  const toggleSvp = useCallback(async (): Promise<void> => {
-    if (isSwitchingSvpRef.current) {
-      return;
-    }
-
-    const nextPreferenceEnabled = !svpPreferenceEnabled;
-
-    isSwitchingSvpRef.current = true;
-    setIsSwitchingSvp(true);
-    const toggle = applySvpToggle(nextPreferenceEnabled, applySvpPreference).pipe(
-      Effect.tap((resolved) =>
-        Effect.sync(() => {
-          setError("");
-          setSvpPreferenceEnabled(nextPreferenceEnabled);
-          persistBoolean(SVP_PREFERENCE_STORAGE_KEY, nextPreferenceEnabled);
-          setToast(createSvpToast(resolved.enabled));
-        }),
-      ),
-      Effect.catch((error) =>
-        Effect.sync(() => setError(error.message)).pipe(
-          Effect.andThen(Effect.logError("Failed to toggle SVP", error.cause)),
+  const toggleSvp = useCallback(
+    (): Promise<void> =>
+      Effect.runPromise(
+        exclusive(
+          Effect.suspend(() => {
+            const nextPreferenceEnabled = !getPersistedBoolean(SVP_PREFERENCE_STORAGE_KEY);
+            return applySvpToggle(nextPreferenceEnabled, applySvpPreference).pipe(
+              Effect.tap((resolved) =>
+                Effect.sync(() => {
+                  setError("");
+                  persistBoolean(SVP_PREFERENCE_STORAGE_KEY, nextPreferenceEnabled);
+                  setToast(createSvpToast(resolved.enabled));
+                }),
+              ),
+              Effect.catch((error) =>
+                Effect.sync(() => setError(error.message)).pipe(
+                  Effect.andThen(Effect.logError("Failed to toggle SVP", error.cause)),
+                ),
+              ),
+            );
+          }),
         ),
       ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          isSwitchingSvpRef.current = false;
-          setIsSwitchingSvp(false);
-        }),
-      ),
-    );
-
-    await Effect.runPromise(toggle);
-  }, [applySvpPreference, setError, setToast, svpPreferenceEnabled]);
+    [applySvpPreference, exclusive, setError, setToast],
+  );
 
   return {
-    isSvpAvailable,
-    isSvpEnabled,
     isSwitchingSvp,
     preparePlayerStart,
     toggleSvp,

@@ -44,6 +44,10 @@ export class LatestValueWriter<T> {
     return !this.running;
   }
 
+  isSuperseded(): boolean {
+    return this.pending !== null;
+  }
+
   private async drain(): Promise<void> {
     while (this.pending) {
       const pending = this.pending;

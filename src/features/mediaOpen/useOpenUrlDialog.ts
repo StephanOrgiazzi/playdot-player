@@ -67,6 +67,8 @@ export function useOpenUrlDialog(openWebUrl: (url: string) => Promise<OpenWebUrl
             setIsOpen(false);
           } else if (result === "invalid") {
             setError("Use a full http:// or https:// URL.");
+          } else if (result === "busy") {
+            setError("Another URL is already opening. Try again in a moment.");
           } else {
             setError("Could not open that URL. Check it and try again.");
           }

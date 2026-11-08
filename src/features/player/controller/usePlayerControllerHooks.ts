@@ -23,6 +23,11 @@ import {
 } from "@integrations/mpv/constants";
 import type { MpvPlayer } from "@integrations/mpv/MpvPlayer";
 import { getPersistedBoolean, persistBoolean } from "@shared/lib/persistedBoolean";
+import {
+  type ExclusiveTask,
+  useExclusiveTask,
+  useObservedExclusiveTask,
+} from "@shared/lib/useExclusiveTask";
 import { getPlayerTrackDerivedState } from "../model/playerDerived";
 import { hasMedia as hasLoadedMedia } from "../model/playerSelectors";
 import { usePlayerState } from "./playerSession";
@@ -35,27 +40,6 @@ const GAMMA_STEP = 1;
 
 type SetError = (value: string) => void;
 type SetToast = Dispatch<SetStateAction<ToastState | null>>;
-
-async function applyFsrAction({
-  setIsFsrEnabled,
-  setToast,
-  showToast = true,
-  onSuccess,
-  task,
-}: {
-  setIsFsrEnabled: (value: boolean) => void;
-  setToast: SetToast;
-  showToast?: boolean;
-  onSuccess?: (enabled: boolean) => void;
-  task: () => Promise<boolean>;
-}): Promise<void> {
-  const enabled = await task();
-  setIsFsrEnabled(enabled);
-  if (showToast) {
-    setToast(createFsrToast(enabled));
-  }
-  onSuccess?.(enabled);
-}
 
 async function applyVolumeAction({
   player,
@@ -82,39 +66,30 @@ async function applyVolumeAction({
 function useTrackCycleAction({
   cycleTrack,
   errorMessage,
-  isCycling,
+  exclusive,
   kind,
   setError,
-  setIsCycling,
   setPendingTrackToast,
 }: {
   cycleTrack: () => Promise<void>;
   errorMessage: string;
-  isCycling: boolean;
   kind: TrackKind;
+  exclusive: ExclusiveTask;
   setError: SetError;
-  setIsCycling: (value: boolean) => void;
   setPendingTrackToast: (value: TrackKind) => void;
 }): () => void {
   return useCallback((): void => {
-    if (isCycling) {
-      return;
-    }
-
-    setIsCycling(true);
     runPlayerCommand(
-      playerCommand(errorMessage, async () => {
-        try {
+      exclusive(
+        playerCommand(errorMessage, async () => {
           await cycleTrack();
           setError("");
           setPendingTrackToast(kind);
-        } finally {
-          setIsCycling(false);
-        }
-      }),
+        }),
+      ),
       setError,
     );
-  }, [cycleTrack, errorMessage, isCycling, kind, setError, setIsCycling, setPendingTrackToast]);
+  }, [cycleTrack, errorMessage, exclusive, kind, setError, setPendingTrackToast]);
 }
 
 function useSavedFsrPreferenceSync({
@@ -123,18 +98,16 @@ function useSavedFsrPreferenceSync({
   filename,
   fsrPreferenceEnabled,
   isFsrEnabled,
+  exclusive,
   setError,
-  setIsFsrEnabled,
-  setToast,
 }: {
   player: MpvPlayer;
   hasMedia: boolean;
   filename: string;
   fsrPreferenceEnabled: boolean;
   isFsrEnabled: boolean;
+  exclusive: ExclusiveTask;
   setError: SetError;
-  setIsFsrEnabled: (value: boolean) => void;
-  setToast: SetToast;
 }): void {
   const lastFsrSyncKeyRef = useRef<string | null>(null);
 
@@ -149,26 +122,14 @@ function useSavedFsrPreferenceSync({
     }
     lastFsrSyncKeyRef.current = fsrSyncKey;
     runPlayerCommand(
-      playerCommand("Failed to apply saved FSR setting", () =>
-        applyFsrAction({
-          setIsFsrEnabled,
-          setToast,
-          showToast: false,
-          task: () => player.toggleFsr(),
-        }),
+      exclusive(
+        playerCommand("Failed to apply saved FSR setting", () =>
+          player.setFsrEnabled(fsrPreferenceEnabled),
+        ),
       ),
       setError,
     );
-  }, [
-    filename,
-    fsrPreferenceEnabled,
-    hasMedia,
-    isFsrEnabled,
-    player,
-    setError,
-    setIsFsrEnabled,
-    setToast,
-  ]);
+  }, [exclusive, filename, fsrPreferenceEnabled, hasMedia, isFsrEnabled, player, setError]);
 }
 
 export function usePlayerMediaState() {
@@ -247,8 +208,8 @@ export function useTrackActions({
   setError: SetError;
   setToast: SetToast;
 }) {
-  const [isCyclingAudio, setIsCyclingAudio] = useState(false);
-  const [isCyclingSubtitles, setIsCyclingSubtitles] = useState(false);
+  const audioSwitch = useObservedExclusiveTask();
+  const subtitleSwitch = useObservedExclusiveTask();
   const [pendingTrackToast, setPendingTrackToast] = useState<TrackKind | null>(null);
 
   usePendingTrackToast({
@@ -264,46 +225,43 @@ export function useTrackActions({
   const cycleAudioTrack = useTrackCycleAction({
     cycleTrack: () => player.cycleAudioTrack(),
     errorMessage: "Failed to change audio track",
-    isCycling: isCyclingAudio,
     kind: "audio",
+    exclusive: audioSwitch.exclusive,
     setError,
-    setIsCycling: setIsCyclingAudio,
     setPendingTrackToast,
   });
   const cycleSubtitleTrack = useTrackCycleAction({
     cycleTrack: () => player.cycleSubtitleTrack(),
     errorMessage: "Failed to change subtitle track",
-    isCycling: isCyclingSubtitles,
     kind: "subtitles",
+    exclusive: subtitleSwitch.exclusive,
     setError,
-    setIsCycling: setIsCyclingSubtitles,
     setPendingTrackToast,
   });
+  const exclusiveAudioSwitch = audioSwitch.exclusive;
+  const exclusiveSubtitleSwitch = subtitleSwitch.exclusive;
   const selectAudioTrack = useCallback(
     (id: number | "no"): void => {
-      if (!hasMedia || id === "no" || isCyclingAudio || selectedAudioTrack?.id === id) {
+      if (!hasMedia || id === "no" || selectedAudioTrack?.id === id) {
         return;
       }
 
-      setIsCyclingAudio(true);
       runPlayerCommand(
-        playerCommand("Failed to change audio track", async () => {
-          try {
+        exclusiveAudioSwitch(
+          playerCommand("Failed to change audio track", async () => {
             await player.setAudioTrack(id);
             setError("");
             setPendingTrackToast("audio");
-          } finally {
-            setIsCyclingAudio(false);
-          }
-        }),
+          }),
+        ),
         setError,
       );
     },
-    [hasMedia, isCyclingAudio, player, selectedAudioTrack?.id, setError],
+    [hasMedia, player, exclusiveAudioSwitch, selectedAudioTrack?.id, setError],
   );
   const selectSubtitleTrack = useCallback(
     (id: number | "no"): void => {
-      if (!hasMedia || isCyclingSubtitles) {
+      if (!hasMedia) {
         return;
       }
       if (id === "no" && !selectedSubtitleTrack) {
@@ -313,26 +271,23 @@ export function useTrackActions({
         return;
       }
 
-      setIsCyclingSubtitles(true);
       runPlayerCommand(
-        playerCommand("Failed to change subtitle track", async () => {
-          try {
+        exclusiveSubtitleSwitch(
+          playerCommand("Failed to change subtitle track", async () => {
             await player.setSubtitleTrack(id);
             setError("");
             setPendingTrackToast("subtitles");
-          } finally {
-            setIsCyclingSubtitles(false);
-          }
-        }),
+          }),
+        ),
         setError,
       );
     },
-    [hasMedia, isCyclingSubtitles, player, selectedSubtitleTrack, setError],
+    [hasMedia, player, exclusiveSubtitleSwitch, selectedSubtitleTrack, setError],
   );
 
   return {
-    isCyclingAudio,
-    isCyclingSubtitles,
+    isCyclingAudio: audioSwitch.isRunning,
+    isCyclingSubtitles: subtitleSwitch.isRunning,
     cycleAudioTrack,
     cycleSubtitleTrack,
     selectAudioTrack,
@@ -359,42 +314,39 @@ export function usePlayerEnhancementActions({
     setError,
     setToast,
   });
+  const isFsrEnabled = usePlayerState("fsrEnabled");
+  const isStereoDownmixEnabled = usePlayerState("stereoDownmixEnabled");
   const [fsrPreferenceEnabled, setFsrPreferenceEnabled] = useState<boolean>(() =>
     getPersistedBoolean(FSR_PREFERENCE_STORAGE_KEY),
   );
-  const [stereoDownmixPreferenceEnabled, setStereoDownmixPreferenceEnabled] = useState<boolean>(
-    () => getPersistedBoolean(STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY, false),
-  );
-  const [isFsrEnabled, setIsFsrEnabled] = useState(false);
-  const [isStereoDownmixEnabled, setIsStereoDownmixEnabled] = useState(
-    stereoDownmixPreferenceEnabled,
-  );
+  const exclusiveFsrSwitch = useExclusiveTask();
+  const exclusiveStereoDownmixSwitch = useExclusiveTask();
   const gammaLevelRef = useRef(0);
-  const isSwitchingStereoDownmixRef = useRef(false);
-  const preparePlayerStart = useCallback(async (): Promise<void> => {
-    await player.setStereoDownmixEnabled(stereoDownmixPreferenceEnabled);
-    setIsStereoDownmixEnabled(stereoDownmixPreferenceEnabled);
-  }, [player, stereoDownmixPreferenceEnabled]);
+  const preparePlayerStart = useCallback(
+    (): Promise<void> =>
+      player.setStereoDownmixEnabled(
+        getPersistedBoolean(STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY, false),
+      ),
+    [player],
+  );
   const toggleFsr = useCallback((): void => {
     if (!hasMedia) {
       return;
     }
     runPlayerCommand(
-      playerCommand("Failed to toggle FSR", () =>
-        applyFsrAction({
-          setIsFsrEnabled,
-          setToast,
-          onSuccess: (enabled) => {
-            setError("");
-            setFsrPreferenceEnabled(enabled);
-            persistBoolean(FSR_PREFERENCE_STORAGE_KEY, enabled);
-          },
-          task: () => player.toggleFsr(),
+      exclusiveFsrSwitch(
+        playerCommand("Failed to toggle FSR", async () => {
+          await player.setFsrEnabled(!player.getSnapshot().fsrEnabled);
+          const enabled = player.getSnapshot().fsrEnabled;
+          setError("");
+          setToast(createFsrToast(enabled));
+          setFsrPreferenceEnabled(enabled);
+          persistBoolean(FSR_PREFERENCE_STORAGE_KEY, enabled);
         }),
       ),
       setError,
     );
-  }, [hasMedia, player, setError, setToast]);
+  }, [hasMedia, player, exclusiveFsrSwitch, setError, setToast]);
   const adjustVolume = useCallback(
     (delta: number): void => {
       runPlayerCommand(
@@ -407,28 +359,23 @@ export function usePlayerEnhancementActions({
     [hasMedia, player, setError, setToast],
   );
   const toggleStereoDownmix = useCallback((): void => {
-    if (!hasMedia || isSwitchingStereoDownmixRef.current) {
+    if (!hasMedia) {
       return;
     }
 
-    isSwitchingStereoDownmixRef.current = true;
     runPlayerCommand(
-      playerCommand("Failed to toggle stereo downmix", async () => {
-        try {
-          const nextPreferenceEnabled = !stereoDownmixPreferenceEnabled;
-          await player.setStereoDownmixEnabled(nextPreferenceEnabled);
+      exclusiveStereoDownmixSwitch(
+        playerCommand("Failed to toggle stereo downmix", async () => {
+          const enabled = !player.getSnapshot().stereoDownmixEnabled;
+          await player.setStereoDownmixEnabled(enabled);
           setError("");
-          setStereoDownmixPreferenceEnabled(nextPreferenceEnabled);
-          setIsStereoDownmixEnabled(nextPreferenceEnabled);
-          persistBoolean(STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY, nextPreferenceEnabled);
-          setToast(createStereoDownmixToast(nextPreferenceEnabled));
-        } finally {
-          isSwitchingStereoDownmixRef.current = false;
-        }
-      }),
+          persistBoolean(STEREO_DOWNMIX_PREFERENCE_STORAGE_KEY, enabled);
+          setToast(createStereoDownmixToast(enabled));
+        }),
+      ),
       setError,
     );
-  }, [hasMedia, player, setError, setToast, stereoDownmixPreferenceEnabled]);
+  }, [hasMedia, player, exclusiveStereoDownmixSwitch, setError, setToast]);
   const adjustGamma = useCallback(
     (delta: number): void => {
       if (!hasMedia || delta === 0) {
@@ -462,9 +409,8 @@ export function usePlayerEnhancementActions({
     filename,
     fsrPreferenceEnabled,
     isFsrEnabled,
+    exclusive: exclusiveFsrSwitch,
     setError,
-    setIsFsrEnabled,
-    setToast,
   });
 
   return {

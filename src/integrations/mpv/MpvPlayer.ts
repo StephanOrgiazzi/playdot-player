@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { command, destroy, getProperty, init, observeProperties, setProperty } from "./libmpv-api";
 import { isLikelyAudioSource, readAudioArtworkUrl } from "./audioArtwork";
 import { OBSERVED_PROPERTIES, clampMpvVolume } from "./constants";
@@ -7,7 +8,7 @@ import {
   getMpvResourcePaths,
   getStereoDownmixMpvOptions,
 } from "./config";
-import { toggleFsrShaders } from "./fsr";
+import { disableFsrShaders, enableFsrShaders } from "./fsr";
 import { MpvThumbnailer } from "./MpvThumbnailer";
 import * as playbackControl from "./playbackControl";
 import { applyObservedProperty } from "./stateUpdates";
@@ -22,8 +23,8 @@ import {
   type PlayerState,
 } from "@features/player/model/playerState";
 type PlayerListener = (state: PlayerState) => void;
-type LoadRequest = { path: string; revision: number; startSeconds: number | null };
-type PropertyWrite = { revision: number; value: number; previousValue: number };
+type LoadRequest = { path: string; generation: number; startSeconds: number | null };
+type PropertyWrite = { value: number; previousValue: number };
 type VolumeWrite = PropertyWrite & { previousMute: boolean };
 const MIN_PLAYBACK_SPEED = 0.01;
 
@@ -34,18 +35,9 @@ export class MpvPlayer {
   private readonly listeners = new Set<PlayerListener>();
   private emitFrameId: number | null = null;
   private unlisten: (() => void) | null = null;
-  private fsrToggle: Promise<boolean> | null = null;
   private upscaleShaderBundles: string[][] = [];
   private appliedUpscaleShaderPaths: string[] = [];
-  private audioNormalizerEnabled = false;
-  private stereoDownmixEnabled = false;
-  private svpAvailable = false;
-  private svpEnabled = false;
-  private svpFilterSync: Promise<void> | null = null;
-  private svpFilterRevision = 0;
-  private loadRevision = 0;
-  private volumeRevision = 0;
-  private playbackSpeedRevision = 0;
+  private mediaGeneration = 0;
   private started = false;
 
   private readonly loadWriter = new LatestValueWriter<LoadRequest>((request) =>
@@ -60,6 +52,13 @@ export class MpvPlayer {
   private readonly absoluteSeekWriter = new LatestValueWriter<number>((seconds) =>
     command("seek", [seconds, "absolute+exact"]),
   );
+  private readonly fsrWriter = new LatestValueWriter<boolean>((enabled) => this.applyFsr(enabled));
+  private readonly svpFilterWriter = new LatestValueWriter<void>(() => this.applySvpFilter());
+
+  private update(patch: Partial<PlayerState>): void {
+    this.state = { ...this.state, ...patch };
+    this.emit();
+  }
 
   private clearPendingEmit(): void {
     if (this.emitFrameId === null) {
@@ -127,29 +126,32 @@ export class MpvPlayer {
 
   async stop(): Promise<void> {
     const shouldDestroy = this.started || this.unlisten !== null;
-    const pendingFsrToggle = this.fsrToggle;
-    const pendingSvpSync = this.svpFilterSync;
-    this.loadRevision += 1;
+    this.mediaGeneration += 1;
 
     await Promise.all([
       this.loadWriter.whenIdle(),
       this.volumeWriter.whenIdle(),
       this.playbackSpeedWriter.whenIdle(),
       this.absoluteSeekWriter.whenIdle(),
-      pendingFsrToggle?.then(() => undefined).catch(() => undefined) ?? Promise.resolve(),
-      pendingSvpSync?.catch(() => undefined) ?? Promise.resolve(),
+      this.fsrWriter.whenIdle(),
+      this.svpFilterWriter.whenIdle(),
     ]);
 
     this.clearPendingEmit();
     this.unlisten?.();
     this.unlisten = null;
-    this.fsrToggle = null;
-    this.svpFilterSync = null;
     this.upscaleShaderBundles = [];
     this.appliedUpscaleShaderPaths = [];
     this.started = false;
     await Promise.all([readAudioArtworkUrl(null).catch(() => ""), setVideoViewportHidden(false)]);
-    this.state = { ...EMPTY_PLAYER_STATE };
+    const { audioNormalizerEnabled, stereoDownmixEnabled, svpAvailable, svpEnabled } = this.state;
+    this.state = {
+      ...EMPTY_PLAYER_STATE,
+      audioNormalizerEnabled,
+      stereoDownmixEnabled,
+      svpAvailable,
+      svpEnabled,
+    };
     this.emitImmediately();
 
     if (!shouldDestroy) {
@@ -160,96 +162,106 @@ export class MpvPlayer {
   }
 
   async setSvpEnabled(enabled: boolean): Promise<void> {
-    if (this.svpEnabled === enabled) {
-      return;
-    }
-
-    this.svpEnabled = enabled;
-
-    if (!this.started) {
-      return;
-    }
-
-    await this.syncSvpFilterState();
+    await this.setEnhancement("svpEnabled", enabled, () => this.svpFilterWriter.write(undefined));
   }
 
   setSvpAvailable(available: boolean): void {
-    this.svpAvailable = available;
+    if (this.state.svpAvailable !== available) {
+      this.update({ svpAvailable: available });
+    }
   }
 
   async setStereoDownmixEnabled(enabled: boolean): Promise<void> {
-    if (this.stereoDownmixEnabled === enabled) {
-      return;
-    }
-
-    const previous = this.stereoDownmixEnabled;
-    this.stereoDownmixEnabled = enabled;
-
-    if (!this.started) {
-      return;
-    }
-
-    try {
-      await this.applyStereoDownmixSettings(enabled);
-    } catch (error) {
-      this.stereoDownmixEnabled = previous;
-      throw error;
-    }
+    await this.setEnhancement("stereoDownmixEnabled", enabled, () =>
+      this.applyStereoDownmixSettings(enabled),
+    );
   }
 
   async setAudioNormalizerEnabled(enabled: boolean): Promise<void> {
-    if (this.audioNormalizerEnabled === enabled) {
+    await this.setEnhancement("audioNormalizerEnabled", enabled, () =>
+      setProperty("af", enabled ? AUDIO_NORMALIZER_FILTER : ""),
+    );
+  }
+
+  private async setEnhancement(
+    key: "stereoDownmixEnabled" | "audioNormalizerEnabled" | "svpEnabled",
+    enabled: boolean,
+    apply: () => Promise<void>,
+  ): Promise<void> {
+    const previous = this.state[key];
+    if (previous === enabled) {
       return;
     }
 
-    const previous = this.audioNormalizerEnabled;
-    this.audioNormalizerEnabled = enabled;
-
+    this.update({ [key]: enabled });
     if (!this.started) {
       return;
     }
 
     try {
-      await setProperty("af", enabled ? AUDIO_NORMALIZER_FILTER : "");
+      await apply();
     } catch (error) {
-      this.audioNormalizerEnabled = previous;
+      if (this.state[key] === enabled) {
+        this.update({ [key]: previous });
+      }
       throw error;
     }
   }
 
-  loadFile(path: string, startSeconds: number | null = null): Promise<void> {
-    const revision = ++this.loadRevision;
-    return this.loadWriter.write({ path, revision, startSeconds });
+  async setFsrEnabled(enabled: boolean): Promise<void> {
+    await this.fsrWriter.write(enabled);
   }
 
-  private async loadCurrentFile({ path, revision, startSeconds }: LoadRequest): Promise<void> {
-    if (!this.isCurrentLoad(revision)) {
+  private async applyFsr(enabled: boolean): Promise<void> {
+    const applied = this.appliedUpscaleShaderPaths.length > 0;
+    if (!this.started || applied === enabled) {
+      return;
+    }
+
+    if (enabled) {
+      this.appliedUpscaleShaderPaths = await Effect.runPromise(
+        enableFsrShaders(this.upscaleShaderBundles),
+      );
+    } else {
+      await Effect.runPromise(disableFsrShaders(this.appliedUpscaleShaderPaths));
+      this.appliedUpscaleShaderPaths = [];
+    }
+    this.update({ fsrEnabled: enabled });
+  }
+
+  loadFile(path: string, startSeconds: number | null = null): Promise<void> {
+    const generation = ++this.mediaGeneration;
+    return this.loadWriter.write({ path, generation, startSeconds });
+  }
+
+  private async loadCurrentFile({ path, generation, startSeconds }: LoadRequest): Promise<void> {
+    if (!this.isCurrentGeneration(generation)) {
       return;
     }
 
     const isAudioSource = isLikelyAudioSource(path);
     const audioArtworkUrl = await readAudioArtworkUrl(isAudioSource ? path : null).catch(() => "");
-    if (!this.isCurrentLoad(revision)) {
+    if (!this.isCurrentGeneration(generation)) {
       return;
     }
 
     this.thumbnailer.setSource(isAudioSource ? null : path);
     this.prepareAudioArtworkLoad(audioArtworkUrl);
     await setVideoViewportHidden(audioArtworkUrl.length > 0);
-    if (!this.isCurrentLoad(revision)) {
+    if (!this.isCurrentGeneration(generation)) {
       return;
     }
 
-    await this.loadMpvFile(path, revision, startSeconds);
+    await this.loadMpvFile(path, generation, startSeconds);
   }
 
   async togglePlayPause(): Promise<void> {
-    const revision = this.loadRevision;
+    const generation = this.mediaGeneration;
     const [confirmedPaused, restart] = await Promise.all([
       playbackControl.readMpvFlag("pause"),
       playbackControl.readMpvPlaybackRestart(),
     ]);
-    if (!this.isCurrentLoad(revision)) return;
+    if (!this.isCurrentGeneration(generation)) return;
     if (restart) return this.loadFile(restart.path, restart.startSeconds);
 
     const nextPause = playbackControl.getNextPauseForTransportToggle(this.state, confirmedPaused);
@@ -271,9 +283,9 @@ export class MpvPlayer {
 
     const resourcePaths = await getMpvResourcePaths();
     const config = await createMpvConfig(resourcePaths, {
-      audioNormalizerEnabled: this.audioNormalizerEnabled,
-      stereoDownmixEnabled: this.stereoDownmixEnabled,
-      svpAvailable: this.svpAvailable,
+      audioNormalizerEnabled: this.state.audioNormalizerEnabled,
+      stereoDownmixEnabled: this.state.stereoDownmixEnabled,
+      svpAvailable: this.state.svpAvailable,
     });
     await init(config);
     this.upscaleShaderBundles = resourcePaths.upscaleShaderBundles;
@@ -285,7 +297,7 @@ export class MpvPlayer {
 
     this.unlisten = await observeProperties(OBSERVED_PROPERTIES, (event) => {
       if (event.name === "vf") {
-        void this.syncSvpFilterState().catch(() => undefined);
+        void this.svpFilterWriter.write(undefined).catch(() => undefined);
         return;
       }
       if (
@@ -305,31 +317,12 @@ export class MpvPlayer {
     });
   }
 
-  private async syncSvpFilterState(): Promise<void> {
-    if (!this.svpAvailable || !this.started) {
+  private async applySvpFilter(): Promise<void> {
+    if (!this.state.svpAvailable || !this.started) {
       return;
     }
 
-    this.svpFilterRevision += 1;
-    if (this.svpFilterSync) {
-      return this.svpFilterSync;
-    }
-
-    const task = this.runSvpFilterSync().finally(() => {
-      if (this.svpFilterSync === task) {
-        this.svpFilterSync = null;
-      }
-    });
-    this.svpFilterSync = task;
-    return task;
-  }
-
-  private async runSvpFilterSync(): Promise<void> {
-    let synchronizedRevision = 0;
-    while (this.started && synchronizedRevision !== this.svpFilterRevision) {
-      synchronizedRevision = this.svpFilterRevision;
-      await syncSvpMpvFilter(this.svpEnabled);
-    }
+    await syncSvpMpvFilter(this.state.svpEnabled);
   }
 
   private prepareAudioArtworkLoad(audioArtworkUrl: string): void {
@@ -366,28 +359,21 @@ export class MpvPlayer {
       this.emit();
     }
 
-    const revision = ++this.volumeRevision;
     return this.volumeWriter.write({
-      revision,
       value: nextVolume,
       previousValue: previousVolume,
       previousMute,
     });
   }
 
-  private async applyVolume({
-    revision,
-    value,
-    previousValue,
-    previousMute,
-  }: VolumeWrite): Promise<void> {
+  private async applyVolume({ value, previousValue, previousMute }: VolumeWrite): Promise<void> {
     try {
       if (value > 0) {
         await setProperty("mute", false);
       }
       await setProperty("volume", value);
       if (
-        revision === this.volumeRevision &&
+        !this.volumeWriter.isSuperseded() &&
         (this.state.volume !== value || (value > 0 && this.state.mute))
       ) {
         const nextState = { ...this.state, volume: value };
@@ -396,7 +382,7 @@ export class MpvPlayer {
         this.emit();
       }
     } catch (error) {
-      if (revision === this.volumeRevision) {
+      if (!this.volumeWriter.isSuperseded()) {
         const [volume, mute] = await Promise.all([
           getProperty("volume", "double").catch(() => null),
           playbackControl.readMpvFlag("mute"),
@@ -425,28 +411,22 @@ export class MpvPlayer {
       this.emit();
     }
 
-    const revision = ++this.playbackSpeedRevision;
     await this.playbackSpeedWriter.write({
-      revision,
       value: nextSpeed,
       previousValue: currentSpeed,
     });
     return nextSpeed;
   }
 
-  private async applyPlaybackSpeed({
-    revision,
-    value,
-    previousValue,
-  }: PropertyWrite): Promise<void> {
+  private async applyPlaybackSpeed({ value, previousValue }: PropertyWrite): Promise<void> {
     try {
       await setProperty("speed", value);
-      if (revision === this.playbackSpeedRevision && this.state.playbackSpeed !== value) {
+      if (!this.playbackSpeedWriter.isSuperseded() && this.state.playbackSpeed !== value) {
         this.state = { ...this.state, playbackSpeed: value };
         this.emit();
       }
     } catch (error) {
-      if (revision === this.playbackSpeedRevision) {
+      if (!this.playbackSpeedWriter.isSuperseded()) {
         const confirmedSpeed = await getProperty("speed", "double").catch(() => null);
         const reconciledSpeed = confirmedSpeed ?? previousValue;
         if (reconciledSpeed !== this.state.playbackSpeed) {
@@ -492,30 +472,6 @@ export class MpvPlayer {
     }
   }
 
-  async toggleFsr(): Promise<boolean> {
-    if (this.fsrToggle) {
-      return this.fsrToggle;
-    }
-
-    const task = this.runFsrToggle().finally(() => {
-      if (this.fsrToggle === task) {
-        this.fsrToggle = null;
-      }
-    });
-
-    this.fsrToggle = task;
-    return task;
-  }
-
-  private async runFsrToggle(): Promise<boolean> {
-    const result = await toggleFsrShaders(
-      this.appliedUpscaleShaderPaths,
-      this.upscaleShaderBundles,
-    );
-    this.appliedUpscaleShaderPaths = result.appliedShaderPaths;
-    return result.enabled;
-  }
-
   private async applyStereoDownmixSettings(enabled: boolean): Promise<void> {
     const nextOptions = Object.entries(getStereoDownmixMpvOptions(enabled));
     const previousOptions = getStereoDownmixMpvOptions(!enabled);
@@ -559,23 +515,23 @@ export class MpvPlayer {
     }
   }
 
-  private isCurrentLoad(revision: number): boolean {
-    return revision === this.loadRevision;
+  private isCurrentGeneration(generation: number): boolean {
+    return generation === this.mediaGeneration;
   }
 
   private async loadMpvFile(
     path: string,
-    revision: number,
+    generation: number,
     startSeconds: number | null,
   ): Promise<void> {
     await playbackControl.loadMpvSource(path, startSeconds);
-    if (!this.isCurrentLoad(revision)) {
+    if (!this.isCurrentGeneration(generation)) {
       return;
     }
     if (startSeconds === null) {
       await playbackControl.resetMpvPerMediaDefaults();
     }
-    if (!this.isCurrentLoad(revision)) {
+    if (!this.isCurrentGeneration(generation)) {
       return;
     }
     await this.setPlayerFlag("pause", false);

@@ -1,1 +1,1 @@
-export type OpenWebUrlResult = "opened" | "invalid" | "failed";
+export type OpenWebUrlResult = "opened" | "invalid" | "busy" | "failed";

@@ -11,7 +11,15 @@ export type MediaTrack = {
   albumart: boolean;
 };
 
-export type PlayerState = {
+type PlayerEnhancementState = {
+  fsrEnabled: boolean;
+  audioNormalizerEnabled: boolean;
+  stereoDownmixEnabled: boolean;
+  svpAvailable: boolean;
+  svpEnabled: boolean;
+};
+
+export type PlayerState = PlayerEnhancementState & {
   initialized: boolean;
   paused: boolean;
   pausedForCache: boolean;
@@ -45,4 +53,9 @@ export const EMPTY_PLAYER_STATE: PlayerState = {
   isAudioArtworkActive: false,
   audioArtworkUrl: "",
   tracks: [],
+  fsrEnabled: false,
+  audioNormalizerEnabled: false,
+  stereoDownmixEnabled: false,
+  svpAvailable: false,
+  svpEnabled: false,
 };

@@ -1,6 +1,6 @@
 [package]
 name = "playdot-player"
-version = "1.17.1"
+version = "1.19.0"
 description = "Windows-first video player with Tauri and libmpv"
 authors = ["playdot player"]
 edition = "2021"
@@ -23,4 +23,7 @@ tauri-plugin-log = "2.8.0"
 tauri-plugin-single-instance = "2.4.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+windows = { version = "0.61.3", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+] }
