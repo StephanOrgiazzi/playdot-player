@@ -103,7 +103,7 @@ export function createMediaOpenActions({
 
   const openWebUrl = async (rawUrl: string): Promise<OpenWebUrlResult> => {
     if (isOpeningPastedWebUrlRef.current) {
-      return "failed";
+      return "busy";
     }
 
     const normalizedUrl = normalizeWebUrl(rawUrl);

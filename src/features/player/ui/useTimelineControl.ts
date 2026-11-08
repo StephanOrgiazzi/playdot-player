@@ -10,6 +10,8 @@ import { formatTime } from "@shared/lib/format";
 import type { PlayerControlsProps } from "../model/types";
 
 const POINTER_NATIVE_CHANGE_BLOCK_MS = 80;
+// A committed seek that mpv never confirms (failure, stream stall) must not pin the slider.
+const SEEK_CONFIRMATION_TIMEOUT_MS = 3000;
 
 export type TimelinePreview = {
   leftPercent: number;
@@ -274,6 +276,18 @@ export function useTimelineControl({
       setTimelineDragState(null);
     }
   }, [isTimelineScrubbing, setTimelineDragState, timePos, timelineDragValue]);
+
+  useEffect(() => {
+    if (timelineDragValue === null || isTimelineScrubbing) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setTimelineDragState(null);
+    }, SEEK_CONFIRMATION_TIMEOUT_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isTimelineScrubbing, setTimelineDragState, timelineDragValue]);
 
   useEffect(() => subscribeTimelineThumbnail(setThumbnailUrl), [subscribeTimelineThumbnail]);
   useEffect(

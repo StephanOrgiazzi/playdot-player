@@ -7,11 +7,12 @@ export function useAudioBridge(hasMedia: boolean) {
   const [enabled, setEnabled] = useState(false);
   const [isSwitching, setIsSwitching] = useState(false);
   const [error, setError] = useState("");
-  const switching = useRef(false);
+  const toggling = useRef(false);
+  const polling = useRef(false);
 
   const toggle = useCallback((): void => {
-    if (switching.current || (!hasMedia && !controller.enabled)) return;
-    switching.current = true;
+    if (toggling.current || (!hasMedia && !controller.enabled)) return;
+    toggling.current = true;
     setIsSwitching(true);
     runPlayerCommand(
       playerCommand("Failed to toggle Dolby Surround", async () => {
@@ -21,7 +22,7 @@ export function useAudioBridge(hasMedia: boolean) {
           setError("");
         } finally {
           setEnabled(controller.enabled);
-          switching.current = false;
+          toggling.current = false;
           setIsSwitching(false);
         }
       }),
@@ -32,19 +33,19 @@ export function useAudioBridge(hasMedia: boolean) {
   useEffect(() => {
     if (!enabled) return;
     const timer = window.setInterval(() => {
-      if (switching.current) return;
-      switching.current = true;
+      if (toggling.current || polling.current) return;
+      polling.current = true;
       runPlayerCommand(
         playerCommand("The projector audio mirror stopped", async () => {
           try {
             const status = await readAudioBridgeStatus();
             if (!status.enabled) {
               await controller.disable();
-              setEnabled(false);
+              setEnabled(controller.enabled);
               setError(status.error ?? "The projector audio mirror stopped.");
             }
           } finally {
-            switching.current = false;
+            polling.current = false;
           }
         }),
         setError,
