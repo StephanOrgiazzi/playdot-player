@@ -23,6 +23,7 @@ type PlayerContextMenuProps = {
   isFsrEnabled: boolean;
   isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
+  isAudioNormalizerAvailable: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
   isSvpEnabled: boolean;
@@ -191,6 +192,7 @@ export const PlayerContextMenu = forwardRef<HTMLDivElement, PlayerContextMenuPro
       isFsrEnabled,
       isAmbientBorderEnabled,
       isAudioNormalizerEnabled,
+      isAudioNormalizerAvailable,
       isStereoDownmixEnabled,
       isSvpAvailable,
       isSvpEnabled,
@@ -278,6 +280,7 @@ export const PlayerContextMenu = forwardRef<HTMLDivElement, PlayerContextMenuPro
           isFsrEnabled={isFsrEnabled}
           isAmbientBorderEnabled={isAmbientBorderEnabled}
           isAudioNormalizerEnabled={isAudioNormalizerEnabled}
+          isAudioNormalizerAvailable={isAudioNormalizerAvailable}
           isStereoDownmixEnabled={isStereoDownmixEnabled}
           isSvpAvailable={isSvpAvailable}
           isSvpEnabled={isSvpEnabled}

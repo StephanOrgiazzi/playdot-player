@@ -310,7 +310,12 @@ export function usePlayerEnhancementActions({
   setError: SetError;
   setToast: SetToast;
 }) {
-  const { isAudioNormalizerEnabled, toggleAudioNormalizer } = useAudioNormalizer({
+  const {
+    isAudioNormalizerEnabled,
+    isAudioNormalizerAvailable,
+    restoreAudioNormalizer,
+    toggleAudioNormalizer,
+  } = useAudioNormalizer({
     player,
     hasMedia,
     setError,
@@ -334,8 +339,9 @@ export function usePlayerEnhancementActions({
       player.setAmbientBorderEnabled(
         getPersistedBoolean(AMBIENT_BORDER_PREFERENCE_STORAGE_KEY, false),
       ),
+      restoreAudioNormalizer(),
     ]);
-  }, [player]);
+  }, [player, restoreAudioNormalizer]);
   const toggleFsr = useCallback((): void => {
     if (!hasMedia) {
       return;
@@ -442,6 +448,7 @@ export function usePlayerEnhancementActions({
     isFsrEnabled,
     isAmbientBorderEnabled,
     isAudioNormalizerEnabled,
+    isAudioNormalizerAvailable,
     isStereoDownmixEnabled,
     preparePlayerStart,
     toggleFsr,

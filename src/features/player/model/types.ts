@@ -15,6 +15,7 @@ export type PlayerScreenProps = {
   isFsrEnabled: boolean;
   isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
+  isAudioNormalizerAvailable: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
   isSvpEnabled: boolean;

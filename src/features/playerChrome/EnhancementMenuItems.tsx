@@ -9,6 +9,7 @@ type EnhancementMenuItemsProps = {
   isFsrEnabled: boolean;
   isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;
+  isAudioNormalizerAvailable: boolean;
   isStereoDownmixEnabled: boolean;
   isSvpAvailable: boolean;
   isSvpEnabled: boolean;
@@ -26,6 +27,7 @@ export function EnhancementMenuItems({
   isFsrEnabled,
   isAmbientBorderEnabled,
   isAudioNormalizerEnabled,
+  isAudioNormalizerAvailable,
   isStereoDownmixEnabled,
   isSvpAvailable,
   isSvpEnabled,
@@ -57,7 +59,7 @@ export function EnhancementMenuItems({
           }
         />
       ) : null}
-      {hasVideo ? (
+      {hasVideo && isAudioNormalizerAvailable ? (
         <MenuActionItem
           label="Audio Normalizer"
           shortcut="N"

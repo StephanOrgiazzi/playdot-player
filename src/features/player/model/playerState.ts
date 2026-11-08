@@ -34,6 +34,7 @@ export type PlayerState = PlayerEnhancementState & {
   selectedAudioTrackId: number | null;
   selectedSubtitleTrackId: number | null;
   isAudioArtworkActive: boolean;
+  isMp3Source: boolean;
   audioArtworkUrl: string;
   tracks: MediaTrack[];
 };
@@ -52,6 +53,7 @@ export const EMPTY_PLAYER_STATE: PlayerState = {
   selectedAudioTrackId: null,
   selectedSubtitleTrackId: null,
   isAudioArtworkActive: false,
+  isMp3Source: false,
   audioArtworkUrl: "",
   tracks: [],
   fsrEnabled: false,

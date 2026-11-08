@@ -6,6 +6,7 @@ import {
   INITIAL_AMBIENT_BORDER_GEOMETRY,
   updateAmbientBorderGeometry,
 } from "../src/integrations/mpv/ambientBorder";
+import { AUDIO_NORMALIZER_FILTER } from "../src/integrations/mpv/config";
 import { MpvPlayer } from "../src/integrations/mpv/MpvPlayer";
 
 const SHADER_PATH = "C:\\app\\_up_\\shaders\\ambient-border.glsl";
@@ -137,6 +138,26 @@ describe("ambient border toggle", () => {
 
     await player.start();
     expect(operations).toEqual(ENABLE_SEQUENCE);
+    expect(player.getSnapshot().ambientBorderEnabled).toBe(true);
+  });
+
+  test("keeps saved enhancements in effect from the first mpv start", async () => {
+    let initialOptions: unknown;
+    const { player } = setupPlayer();
+    const respond = mockedIpc;
+    mockIPC((command, payload) => {
+      if (command === "plugin:libmpv|init" && payload && "mpvConfig" in payload) {
+        initialOptions = payload.mpvConfig;
+      }
+      return respond(command, payload);
+    });
+    await player.setAudioNormalizerEnabled(true);
+    await player.setAmbientBorderEnabled(true);
+
+    await player.start();
+
+    expect(initialOptions).toMatchObject({ initialOptions: { af: AUDIO_NORMALIZER_FILTER } });
+    expect(player.getSnapshot().audioNormalizerEnabled).toBe(true);
     expect(player.getSnapshot().ambientBorderEnabled).toBe(true);
   });
 

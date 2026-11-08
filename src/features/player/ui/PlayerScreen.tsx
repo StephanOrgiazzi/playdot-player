@@ -134,6 +134,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
             isFsrEnabled={props.isFsrEnabled}
             isAmbientBorderEnabled={props.isAmbientBorderEnabled}
             isAudioNormalizerEnabled={props.isAudioNormalizerEnabled}
+            isAudioNormalizerAvailable={props.isAudioNormalizerAvailable}
             isStereoDownmixEnabled={props.isStereoDownmixEnabled}
             isSvpAvailable={props.isSvpAvailable}
             isSvpEnabled={props.isSvpEnabled}

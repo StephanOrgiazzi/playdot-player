@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { command, destroy, getProperty, init, observeProperties, setProperty } from "./libmpv-api";
 import { AmbientBorder } from "./ambientBorder";
-import { isLikelyAudioSource, readAudioArtworkUrl } from "./audioArtwork";
+import { isLikelyAudioSource, isMp3Source, readAudioArtworkUrl } from "./audioArtwork";
 import { OBSERVED_PROPERTIES, clampMpvVolume } from "./constants";
 import {
   AUDIO_NORMALIZER_FILTER,
@@ -189,9 +189,13 @@ export class MpvPlayer {
   }
 
   async setAudioNormalizerEnabled(enabled: boolean): Promise<void> {
-    await this.setEnhancement("audioNormalizerEnabled", enabled, () =>
-      setProperty("af", enabled ? AUDIO_NORMALIZER_FILTER : ""),
-    );
+    await this.setEnhancement("audioNormalizerEnabled", enabled, () => this.syncAudioNormalizer());
+  }
+
+  // The saved preference stays as is: only the filter is withheld while an MP3 is loaded.
+  private syncAudioNormalizer(): Promise<void> {
+    const isActive = this.state.audioNormalizerEnabled && !this.state.isMp3Source;
+    return setProperty("af", isActive ? AUDIO_NORMALIZER_FILTER : "");
   }
 
   async setAmbientBorderEnabled(enabled: boolean): Promise<void> {
@@ -269,6 +273,11 @@ export class MpvPlayer {
 
     this.thumbnailer.setSource(isAudioSource ? null : path);
     this.prepareAudioArtworkLoad(audioArtworkUrl);
+    const isMp3 = isMp3Source(path);
+    if (isMp3 !== this.state.isMp3Source) {
+      this.update({ isMp3Source: isMp3 });
+      await this.syncAudioNormalizer();
+    }
     await Promise.all([
       setVideoViewportHidden(audioArtworkUrl.length > 0),
       this.syncAmbientBorder().catch(() => undefined),
