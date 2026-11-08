@@ -89,7 +89,6 @@ fn promote_thumbnail_frame_blocking(raw_path: String, image_path: String) -> Res
     let mut image = create_bmp_header(required_size);
     image.extend_from_slice(&pixels);
     fs::write(&next_image_path, image).map_err(|error| error.to_string())?;
-    remove_if_exists(&image_path)?;
     fs::rename(next_image_path, image_path).map_err(|error| error.to_string())?;
     Ok(true)
 }
