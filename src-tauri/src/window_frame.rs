@@ -39,14 +39,15 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
         .set_shadow(false)
         .map_err(|error| format!("failed to disable the window shadow: {error}"))?;
 
-    let preference = match (is_windowed, wants_large_corners) {
-        (false, _) => DWMWCP_DEFAULT,
-        (true, true) => DWMWCP_DONOTROUND,
-        (true, false) => DWMWCP_ROUND,
+    let preference = match (wants_large_corners, is_windowed) {
+        (true, _) => DWMWCP_DONOTROUND,
+        (false, true) => DWMWCP_ROUND,
+        (false, false) => DWMWCP_DEFAULT,
     };
     set_corner_preference(hwnd, preference)?;
 
-    let region = if is_windowed && wants_large_corners {
+    // The large corners also apply in fullscreen and maximized windows.
+    let region = if wants_large_corners {
         let size = window.outer_size().map_err(|error| error.to_string())?;
         let scale = window.scale_factor().map_err(|error| error.to_string())?;
         let diameter = (ROUNDED_CORNER_RADIUS * 2.0 * scale).round() as i32;

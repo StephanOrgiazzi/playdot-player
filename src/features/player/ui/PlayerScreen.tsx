@@ -38,7 +38,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
 
   return (
     <main
-      className={`app-shell${showEmptyState ? " is-empty" : ""}${props.isAudioArtworkActive ? " is-audio-artwork" : ""}${props.isChromeHidden ? " is-cursor-hidden" : ""}${props.isRoundedWindow && !props.isFullscreen ? " is-rounded-window" : ""}`}
+      className={`app-shell${showEmptyState ? " is-empty" : ""}${props.isAudioArtworkActive ? " is-audio-artwork" : ""}${props.isChromeHidden ? " is-cursor-hidden" : ""}${props.isRoundedWindow ? " is-rounded-window" : ""}`}
     >
       <PlayerIconSprite />
 
