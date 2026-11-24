@@ -12,6 +12,7 @@ export type PlayerScreenProps = {
   error: string;
   toast: ToastState | null;
   isFullscreen: boolean;
+  isRoundedWindow: boolean;
   isFsrEnabled: boolean;
   isAmbientBorderEnabled: boolean;
   isAudioNormalizerEnabled: boolean;

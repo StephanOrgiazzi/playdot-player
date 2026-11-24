@@ -79,6 +79,11 @@ export function handleShortcutKeyDown({
       return;
     }
 
+    if (hasCtrlShortcutModifiers && !event.shiftKey && normalizedKey === "e") {
+      runShortcut("toggleRoundedWindow");
+      return;
+    }
+
     if (hasMedia && hasCtrlShortcutModifiers) {
       const action = CTRL_MEDIA_SHORTCUTS.get(event.key) ?? getZoomShortcutAction(event);
       if (action) {

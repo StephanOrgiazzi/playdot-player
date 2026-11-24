@@ -21,6 +21,7 @@ export type ShortcutActions = {
   toggleFullscreen: PlayerAction;
   toggleMute: PlayerAction;
   togglePlayPause: PlayerAction;
+  toggleRoundedWindow: PlayerAction;
 };
 
 export type UseGlobalShortcutsOptions = ShortcutActions & {

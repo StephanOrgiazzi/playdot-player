@@ -109,6 +109,17 @@ button {
   cursor: none;
 }
 
+/* Ctrl+E: the native region cuts the window corners; this frame smooths the cut with an antialiased edge. */
+.app-shell.is-rounded-window::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: 50;
+  border-radius: 23px;
+  box-shadow: 0 0 0 64px #000;
+  pointer-events: none;
+}
+
 .titlebar {
   position: absolute;
   inset: 0 0 auto;

@@ -8,9 +8,20 @@ mod window_frame;
 
 use tauri::{Emitter, Manager};
 
+#[cfg(windows)]
+use window_frame::set_rounded_window_corners;
+
+/// The large rounded corners rely on Windows window regions.
+#[cfg(not(windows))]
+#[tauri::command]
+fn set_rounded_window_corners(_enabled: bool) {}
+
 pub fn run() {
-    tauri::Builder::default()
-        .manage(audio_artwork::AudioArtwork::default())
+    let builder = tauri::Builder::default().manage(audio_artwork::AudioArtwork::default());
+    #[cfg(windows)]
+    let builder = builder.manage(window_frame::RoundedCorners::default());
+
+    builder
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 #[cfg(windows)]
@@ -56,7 +67,8 @@ pub fn run() {
             thumbnail_frame::create_thumbnail_target,
             thumbnail_frame::discard_thumbnail_frame,
             thumbnail_frame::promote_thumbnail_frame,
-            thumbnail_frame::remove_thumbnail_target
+            thumbnail_frame::remove_thumbnail_target,
+            set_rounded_window_corners
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
