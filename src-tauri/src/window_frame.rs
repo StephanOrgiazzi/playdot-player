@@ -7,8 +7,9 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
 
-/// Logical radius of the large rounded corners toggled by the hidden Ctrl+E shortcut.
-const ROUNDED_CORNER_RADIUS: f64 = 28.0;
+/// Radius of the Ctrl+E corners as a share of the window's shorter side, so they stay
+/// visible on large screens. Keep in line with `.is-rounded-window` in styles.css.
+const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.09;
 
 /// Whether the window is clipped to large rounded corners instead of the system ones.
 #[derive(Default)]
@@ -49,8 +50,8 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
     // The large corners also apply in fullscreen and maximized windows.
     let region = if wants_large_corners {
         let size = window.outer_size().map_err(|error| error.to_string())?;
-        let scale = window.scale_factor().map_err(|error| error.to_string())?;
-        let diameter = (ROUNDED_CORNER_RADIUS * 2.0 * scale).round() as i32;
+        let shorter_side = f64::from(size.width.min(size.height));
+        let diameter = (shorter_side * ROUNDED_CORNER_RADIUS_RATIO * 2.0).round() as i32;
         // The region's right and bottom edges are exclusive.
         let region = unsafe {
             CreateRoundRectRgn(

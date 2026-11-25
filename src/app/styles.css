@@ -115,8 +115,9 @@ button {
   position: absolute;
   inset: 5px;
   z-index: 50;
-  border-radius: 23px;
-  box-shadow: 0 0 0 64px #000;
+  /* 9vmin matches ROUNDED_CORNER_RADIUS_RATIO in window_frame.rs, minus the frame inset. */
+  border-radius: calc(9vmin - 5px);
+  box-shadow: 0 0 0 50vmin #000;
   pointer-events: none;
 }
 
