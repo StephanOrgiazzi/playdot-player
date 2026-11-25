@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
 
 /// Radius of the Ctrl+E corners as a share of the window's shorter side, so they stay
 /// visible on large screens. Keep in line with `.is-rounded-window` in styles.css.
-const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.16;
+const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.05;
 
 /// Whether the window is clipped to large rounded corners instead of the system ones.
 #[derive(Default)]
