@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use tauri::{Manager, Runtime, Window};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
@@ -7,21 +7,24 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
 
-/// Radius of the Ctrl+E corners as a share of the window's shorter side, so they stay
-/// visible on large screens. Keep in line with `.is-rounded-window` in styles.css.
-const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.05;
+/// Largest Ctrl+E corner radius, as a percentage of the window's shorter side.
+const MAX_ROUNDED_CORNER_PERCENT: u8 = 50;
 
-/// Whether the window is clipped to large rounded corners instead of the system ones.
+/// Ctrl+E corner radius as a percentage of the window's shorter side, so it scales with the
+/// screen; 0 keeps the system corners. Keep in line with `.is-rounded-window` in styles.css.
 #[derive(Default)]
-pub struct RoundedCorners(AtomicBool);
+pub struct RoundedCorners(AtomicU8);
 
 #[tauri::command]
 pub fn set_rounded_window_corners<R: Runtime>(
     window: Window<R>,
     rounded_corners: tauri::State<'_, RoundedCorners>,
-    enabled: bool,
+    radius_percent: u8,
 ) -> Result<(), String> {
-    rounded_corners.0.store(enabled, Ordering::Relaxed);
+    if radius_percent > MAX_ROUNDED_CORNER_PERCENT {
+        return Err(format!("invalid rounded corner radius: {radius_percent}%"));
+    }
+    rounded_corners.0.store(radius_percent, Ordering::Relaxed);
     sync(&window)
 }
 
@@ -32,10 +35,14 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
     let is_maximized = window.is_maximized().map_err(|error| error.to_string())?;
     let is_windowed = !is_fullscreen && !is_maximized;
     // The large corners only apply in fullscreen.
-    let wants_large_corners = is_fullscreen
-        && window
+    let radius_percent = if is_fullscreen {
+        window
             .try_state::<RoundedCorners>()
-            .is_some_and(|state| state.0.load(Ordering::Relaxed));
+            .map_or(0, |state| state.0.load(Ordering::Relaxed))
+    } else {
+        0
+    };
+    let wants_large_corners = radius_percent > 0;
 
     // Native shadows add non-client insets to undecorated Windows windows.
     window
@@ -52,7 +59,7 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
     let region = if wants_large_corners {
         let size = window.outer_size().map_err(|error| error.to_string())?;
         let shorter_side = f64::from(size.width.min(size.height));
-        let diameter = (shorter_side * ROUNDED_CORNER_RADIUS_RATIO * 2.0).round() as i32;
+        let diameter = (shorter_side * f64::from(radius_percent) / 50.0).round() as i32;
         // The region's right and bottom edges are exclusive.
         let region = unsafe {
             CreateRoundRectRgn(

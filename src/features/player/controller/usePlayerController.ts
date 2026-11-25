@@ -130,7 +130,7 @@ export function usePlayerController(): PlayerScreenProps {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const { isFullscreen, syncWindowState } = useWindowStateSync();
-  const { isRoundedWindow, toggleRoundedWindow } = useRoundedWindow();
+  const { roundedCornerPercent, cycleRoundedCorners } = useRoundedWindow(setToast);
   const { isControlDockHovered, handleControlDockMouseEnter, handleControlDockMouseLeave } =
     useControlDockHoverState();
   const {
@@ -305,7 +305,7 @@ export function usePlayerController(): PlayerScreenProps {
     toggleFullscreen,
     toggleMute,
     togglePlayPause,
-    toggleRoundedWindow,
+    cycleRoundedCorners,
   });
 
   return {
@@ -314,7 +314,7 @@ export function usePlayerController(): PlayerScreenProps {
     error,
     toast,
     isFullscreen,
-    isRoundedWindow,
+    roundedCornerPercent,
     isFsrEnabled,
     isAmbientBorderEnabled,
     isAudioNormalizerEnabled,

@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { PlayerUrlDialog } from "@features/mediaOpen/PlayerUrlDialog";
 import { useOpenUrlDialog } from "@features/mediaOpen/useOpenUrlDialog";
 import { PlayerContextMenu } from "@features/playerChrome/PlayerContextMenu";
@@ -35,10 +36,16 @@ export function PlayerScreen(props: PlayerScreenProps) {
     useStageContextMenu(isUrlDialogOpen);
   const audioTrackLabel = getTrackMenuLabel("Audio", props.audioTracks);
   const subtitleTrackLabel = getTrackMenuLabel("Subtitle", props.subtitleTracks);
+  const hasRoundedCorners = props.isFullscreen && props.roundedCornerPercent > 0;
+  // SAFETY: React's CSSProperties omits custom properties; the value is a valid CSS length.
+  const roundedCornerStyle = hasRoundedCorners
+    ? ({ "--rounded-corner-radius": `${props.roundedCornerPercent}vmin` } as CSSProperties)
+    : undefined;
 
   return (
     <main
-      className={`app-shell${showEmptyState ? " is-empty" : ""}${props.isAudioArtworkActive ? " is-audio-artwork" : ""}${props.isChromeHidden ? " is-cursor-hidden" : ""}${props.isRoundedWindow && props.isFullscreen ? " is-rounded-window" : ""}`}
+      className={`app-shell${showEmptyState ? " is-empty" : ""}${props.isAudioArtworkActive ? " is-audio-artwork" : ""}${props.isChromeHidden ? " is-cursor-hidden" : ""}${hasRoundedCorners ? " is-rounded-window" : ""}`}
+      style={roundedCornerStyle}
     >
       <PlayerIconSprite />
 

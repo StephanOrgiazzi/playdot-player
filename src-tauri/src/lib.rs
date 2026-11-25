@@ -14,7 +14,7 @@ use window_frame::set_rounded_window_corners;
 /// The large rounded corners rely on Windows window regions.
 #[cfg(not(windows))]
 #[tauri::command]
-fn set_rounded_window_corners(_enabled: bool) {}
+fn set_rounded_window_corners(_radius_percent: u8) {}
 
 pub fn run() {
     let builder = tauri::Builder::default().manage(audio_artwork::AudioArtwork::default());

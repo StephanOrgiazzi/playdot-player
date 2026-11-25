@@ -115,8 +115,8 @@ button {
   position: absolute;
   inset: 5px;
   z-index: 50;
-  /* 5vmin matches ROUNDED_CORNER_RADIUS_RATIO in window_frame.rs, minus the frame inset. */
-  border-radius: calc(5vmin - 5px);
+  /* The radius (in vmin) matches the native region from window_frame.rs, minus the frame inset. */
+  border-radius: calc(var(--rounded-corner-radius) - 5px);
   box-shadow: 0 0 0 50vmin #000;
   pointer-events: none;
 }

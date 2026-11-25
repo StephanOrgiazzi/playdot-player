@@ -80,7 +80,7 @@ export function handleShortcutKeyDown({
     }
 
     if (hasCtrlShortcutModifiers && !event.shiftKey && normalizedKey === "e") {
-      runShortcut("toggleRoundedWindow");
+      runShortcut("cycleRoundedCorners");
       return;
     }
 
