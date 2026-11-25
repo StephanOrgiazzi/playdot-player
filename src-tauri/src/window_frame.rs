@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn, HRGN};
 
 /// Radius of the Ctrl+E corners as a share of the window's shorter side, so they stay
 /// visible on large screens. Keep in line with `.is-rounded-window` in styles.css.
-const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.09;
+const ROUNDED_CORNER_RADIUS_RATIO: f64 = 0.16;
 
 /// Whether the window is clipped to large rounded corners instead of the system ones.
 #[derive(Default)]
@@ -31,9 +31,11 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
     let is_fullscreen = window.is_fullscreen().map_err(|error| error.to_string())?;
     let is_maximized = window.is_maximized().map_err(|error| error.to_string())?;
     let is_windowed = !is_fullscreen && !is_maximized;
-    let wants_large_corners = window
-        .try_state::<RoundedCorners>()
-        .is_some_and(|state| state.0.load(Ordering::Relaxed));
+    // The large corners only apply in fullscreen.
+    let wants_large_corners = is_fullscreen
+        && window
+            .try_state::<RoundedCorners>()
+            .is_some_and(|state| state.0.load(Ordering::Relaxed));
 
     // Native shadows add non-client insets to undecorated Windows windows.
     window
@@ -47,7 +49,6 @@ pub fn sync<R: Runtime>(window: &Window<R>) -> Result<(), String> {
     };
     set_corner_preference(hwnd, preference)?;
 
-    // The large corners also apply in fullscreen and maximized windows.
     let region = if wants_large_corners {
         let size = window.outer_size().map_err(|error| error.to_string())?;
         let shorter_side = f64::from(size.width.min(size.height));
