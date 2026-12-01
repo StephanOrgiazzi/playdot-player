@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Deferred, Effect, Fiber, Option, Queue, Schedule, Schema } from "effect";
 import { createMpvThumbnailConfig, getMpvLoadOptionsForSource } from "./config";
-import { command, destroy, init } from "./libmpv-api";
+import { command, destroy, getProperty, init } from "./libmpv-api";
 
 // tauri-plugin-libmpv keys native mpv handles by windowLabel.
 const THUMBNAIL_WINDOW_LABEL = "thumbnail-worker";
@@ -77,6 +77,20 @@ const ignoreFailure = <A>(effect: Effect.Effect<A, ThumbnailError>): Effect.Effe
       onFailure: reportError,
       onSuccess: () => Effect.void,
     }),
+  );
+
+// The main player has already probed the source; reuse its colour primaries so the worker
+// knows whether it needs HDR tone-mapping before it decodes anything. When the main player
+// cannot vouch for this source yet, tone-map to be safe: a wasted pass beats a washed-out frame.
+const readIsHdrSource = (source: string): Effect.Effect<boolean> =>
+  Effect.all([
+    attempt("source path read", () => getProperty("path", "string")),
+    attempt("colour primaries read", () => getProperty("video-params/primaries", "string")),
+  ]).pipe(
+    Effect.map(([path, primaries]) =>
+      path === source && primaries !== null ? primaries === "bt.2020" : true,
+    ),
+    Effect.catch((error) => reportError(error).pipe(Effect.as(true))),
   );
 
 const decodeThumbnailTarget = Schema.decodeUnknownEffect(ThumbnailTarget);
@@ -335,9 +349,10 @@ export class MpvThumbnailer {
             (cause) => new ThumbnailError({ operation: "target response decoding", cause }),
           ),
         );
+        const isHdrSource = yield* readIsHdrSource(source);
         this.worker = { status: "starting", source, target, mpvInitialized: false };
 
-        const config = createMpvThumbnailConfig(target, initialSeek);
+        const config = createMpvThumbnailConfig(target, initialSeek, isHdrSource);
         yield* attempt("worker initialization", () => init(config, THUMBNAIL_WINDOW_LABEL));
         this.worker = { status: "starting", source, target, mpvInitialized: true };
 

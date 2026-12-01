@@ -191,13 +191,20 @@ export async function createMpvConfig(
 export function createMpvThumbnailConfig(
   target: MpvThumbnailTarget,
   initialSeek: MpvThumbnailSeek,
+  isHdrSource: boolean,
 ): MpvConfig {
+  // Tone-mapping runs in float32 on the full-resolution frame, so only HDR sources pay for it.
+  const toneMappingFilters = isHdrSource
+    ? [
+        "zscale=transfer=linear:npl=100",
+        "format=gbrpf32le",
+        "tonemap=tonemap=mobius:desat=2",
+        "zscale=primaries=bt709:transfer=iec61966-2-1",
+      ]
+    : [];
   const videoFilter = [
-    "zscale=transfer=linear:npl=100",
-    "format=gbrpf32le",
-    "tonemap=tonemap=mobius:desat=2",
-    "zscale=primaries=bt709:transfer=iec61966-2-1",
-    `scale=w=${target.width}:h=${target.height}:flags=lanczos:force_original_aspect_ratio=decrease:reset_sar=1`,
+    ...toneMappingFilters,
+    `scale=w=${target.width}:h=${target.height}:flags=bilinear:force_original_aspect_ratio=decrease:reset_sar=1`,
     `pad=w=${target.width}:h=${target.height}:x=(ow-iw)/2:y=(oh-ih)/2:color=black`,
     "format=bgra",
   ].join(",");
