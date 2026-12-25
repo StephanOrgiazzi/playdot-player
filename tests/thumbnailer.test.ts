@@ -5,6 +5,7 @@ import { MpvThumbnailer } from "../src/integrations/mpv/MpvThumbnailer";
 import { ThumbnailCache } from "../src/integrations/mpv/ThumbnailCache";
 
 const LOCAL_SOURCE = "C:\\media\\movie.mkv";
+const NETWORK_SOURCE = "https://example.com/movie.mkv";
 const image = () => new Uint8Array([1, 2, 3]).buffer;
 
 let previousWindow: PropertyDescriptor | undefined;
@@ -27,8 +28,12 @@ afterEach(async () => {
   }
 });
 
-function setupNative(source: string, options: { seeking?: boolean; primaries?: string | null }) {
-  const { seeking = false, primaries = "bt.709" } = options;
+function setupNative(
+  source: string,
+  options: { seeking?: boolean; primaries?: string | null; frameDelayMs?: number },
+) {
+  const { seeking = false, primaries = "bt.709", frameDelayMs = 0 } = options;
+  let frameReadyAt = 0;
   const calls: string[] = [];
   mockIPC((command, payload) => {
     const name = payload && "name" in payload ? String(payload.name) : "";
@@ -37,7 +42,10 @@ function setupNative(source: string, options: { seeking?: boolean; primaries?: s
       return { rawPath: "frame.bgra", width: 240, height: 135 };
     }
     if (command === "take_thumbnail_frame") {
-      return image();
+      return Date.now() < frameReadyAt ? new ArrayBuffer(0) : image();
+    }
+    if (name === "loadfile" || name === "seek") {
+      frameReadyAt = Date.now() + frameDelayMs;
     }
     if (name === "path") return source;
     if (name === "video-params/primaries") return primaries;
@@ -103,9 +111,8 @@ test("prewarms local sources once and reuses the worker on hover", async () => {
 });
 
 test("does not prewarm network sources or sources with unknown colours", async () => {
-  const url = "https://example.com/movie.mkv";
-  const network = setupNative(url, {});
-  thumbnailer.setSource(url);
+  const network = setupNative(NETWORK_SOURCE, {});
+  thumbnailer.setSource(NETWORK_SOURCE);
   thumbnailer.prewarm();
   await Bun.sleep(60);
   expect(network.count(INIT)).toBe(0);
@@ -115,6 +122,44 @@ test("does not prewarm network sources or sources with unknown colours", async (
   thumbnailer.prewarm();
   await Bun.sleep(60);
   expect(unknown.count(INIT)).toBe(0);
+});
+
+test("waits for slow network frames and seeks once the pointer settles", async () => {
+  const native = setupNative(NETWORK_SOURCE, { frameDelayMs: 900 });
+  const urls: string[] = [];
+  thumbnailer.subscribe((url) => {
+    urls.push(url);
+  });
+  thumbnailer.setSource(NETWORK_SOURCE);
+  thumbnailer.request(10);
+  thumbnailer.request(20);
+  await hover(30);
+  await Bun.sleep(950);
+  expect(urls.at(-1)).toStartWith("blob:");
+  expect(native.count(INIT)).toBe(1);
+  expect(native.count(SEEK)).toBe(0);
+
+  thumbnailer.request(40);
+  await hover(50);
+  await Bun.sleep(950);
+  expect(native.count(SEEK)).toBe(1);
+  await hover(50);
+  expect(native.count(SEEK)).toBe(1);
+});
+
+test("keeps the frame of a network seek the pointer left", async () => {
+  const native = setupNative(NETWORK_SOURCE, { frameDelayMs: 300 });
+  thumbnailer.setSource(NETWORK_SOURCE);
+  await hover(10);
+  thumbnailer.clear();
+  await Bun.sleep(250);
+  const urls: string[] = [];
+  thumbnailer.subscribe((url) => {
+    urls.push(url);
+  });
+  await hover(10);
+  expect(urls.at(-1)).toStartWith("blob:");
+  expect(native.count(SEEK)).toBe(0);
 });
 
 test("evicts the least recently used thumbnail", () => {

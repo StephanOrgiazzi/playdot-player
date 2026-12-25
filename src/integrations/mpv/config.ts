@@ -64,15 +64,15 @@ const MPV_STREAM_LOAD_OPTIONS = {
 
 const MPV_THUMBNAIL_STREAM_LOAD_OPTIONS = {
   ...MPV_STREAM_LOAD_OPTIONS,
-  "cache-secs": "15",
+  // Each preview needs a single frame: reading ahead only competes with playback for bandwidth.
+  cache: "no",
   "cache-pause": "no",
-  "cache-pause-wait": "1",
   "cache-pause-initial": "no",
-  "demuxer-readahead-secs": "5",
+  "demuxer-readahead-secs": "0",
   "demuxer-max-bytes": "16MiB",
 } as const satisfies MpvPerFileOptions;
 
-function isMpvNetworkSource(source: string): boolean {
+export function isMpvNetworkSource(source: string): boolean {
   return NETWORK_SOURCE_PROTOCOLS.test(source.trim());
 }
 

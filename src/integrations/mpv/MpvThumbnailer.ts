@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Deferred, Effect, Fiber, Option, Queue, Schedule, Schema } from "effect";
-import { createMpvThumbnailConfig, getMpvLoadOptionsForSource } from "./config";
+import { createMpvThumbnailConfig, getMpvLoadOptionsForSource, isMpvNetworkSource } from "./config";
 import { command, destroy, getProperty, init, type MpvObservedPropertyEvent } from "./libmpv-api";
 import { ThumbnailCache } from "./ThumbnailCache";
 
@@ -8,11 +8,18 @@ import { ThumbnailCache } from "./ThumbnailCache";
 const THUMBNAIL_WINDOW_LABEL = "thumbnail-worker";
 const COLOR_PRIMARIES_PROPERTY = "video-params/primaries";
 const EXACT_SEEK_DELAY_MS = 120;
+// Every network seek opens a connection, so wait for the pointer to settle.
+const NETWORK_SEEK_DELAY_MS = 80;
 const FRAME_POLL_INTERVAL_MS = 18;
-const MAX_FRAME_POLLS = 40;
-const framePollSchedule = Schedule.spaced(FRAME_POLL_INTERVAL_MS).pipe(
-  Schedule.upTo({ times: MAX_FRAME_POLLS - 1 }),
-);
+const LOCAL_FRAME_TIMEOUT_MS = 720;
+const NETWORK_FRAME_TIMEOUT_MS = 6000;
+
+const framePollSchedule = (source: string) => {
+  const timeout = isMpvNetworkSource(source) ? NETWORK_FRAME_TIMEOUT_MS : LOCAL_FRAME_TIMEOUT_MS;
+  return Schedule.spaced(FRAME_POLL_INTERVAL_MS).pipe(
+    Schedule.upTo({ times: Math.floor(timeout / FRAME_POLL_INTERVAL_MS) - 1 }),
+  );
+};
 
 const ThumbnailTarget = Schema.Struct({
   rawPath: Schema.String,
@@ -115,7 +122,7 @@ export class MpvThumbnailer {
   private nextRequestId = 0;
   private prewarmRequested = false;
   private readonly cache = new ThumbnailCache();
-  private exactSeekFiber: Fiber.Fiber<void> | null = null;
+  private delayedSeekFiber: Fiber.Fiber<void> | null = null;
   private readonly wakeups = Effect.runSync(Queue.unbounded<Wakeup>());
 
   constructor() {
@@ -155,7 +162,7 @@ export class MpvThumbnailer {
 
   /** Starts the worker before the first hover. Network sources stay lazy: it opens a connection. */
   prewarm(): void {
-    if (!this.source || getMpvLoadOptionsForSource(this.source, "thumbnail")) {
+    if (!this.source || isMpvNetworkSource(this.source)) {
       return;
     }
 
@@ -171,25 +178,31 @@ export class MpvThumbnailer {
     const normalizedSeconds = Math.max(0, seconds);
     const id = ++this.nextRequestId;
     const cached = this.cache.get(normalizedSeconds);
-    this.hover = {
-      status: "active",
-      id,
-      pending: cached ? null : { seconds: normalizedSeconds, exact: false, requestId: id },
-    };
+    const keyframeSeek = { seconds: normalizedSeconds, exact: false, requestId: id };
+    this.interruptDelayedSeek();
+    this.hover = { status: "active", id, pending: null };
     if (cached) {
       this.emit(cached.url);
     }
     if (cached?.isFinal) {
-      this.interruptExactSeek();
       return;
     }
-    this.scheduleExactSeek(normalizedSeconds, id);
-    this.reconcile();
+    // Exact frames need the data since the previous keyframe, too much to download per hover.
+    if (isMpvNetworkSource(this.source)) {
+      this.scheduleSeek(keyframeSeek, NETWORK_SEEK_DELAY_MS);
+      return;
+    }
+
+    if (!cached) {
+      this.hover = { status: "active", id, pending: keyframeSeek };
+      this.reconcile();
+    }
+    this.scheduleSeek({ ...keyframeSeek, exact: true }, EXACT_SEEK_DELAY_MS);
   }
 
   clear(): void {
     this.hover = { status: "inactive" };
-    this.interruptExactSeek();
+    this.interruptDelayedSeek();
     this.emit("");
   }
 
@@ -215,30 +228,29 @@ export class MpvThumbnailer {
     return this.hover.status === "active" && this.hover.id === requestId;
   }
 
-  private scheduleExactSeek(seconds: number, requestId: number): void {
-    this.interruptExactSeek();
+  private scheduleSeek(seek: PendingSeek, delayMs: number): void {
     const fiber = Effect.runFork(
       Effect.sync(() => {
-        if (this.exactSeekFiber === fiber) {
-          this.exactSeekFiber = null;
+        if (this.delayedSeekFiber === fiber) {
+          this.delayedSeekFiber = null;
         }
-        if (this.hover.status !== "active" || this.hover.id !== requestId) {
+        if (this.hover.status !== "active" || this.hover.id !== seek.requestId) {
           return;
         }
         this.hover = {
           ...this.hover,
-          pending: { seconds, exact: true, requestId },
+          pending: seek,
         };
         this.reconcile();
-      }).pipe(Effect.delay(EXACT_SEEK_DELAY_MS)),
+      }).pipe(Effect.delay(delayMs)),
     );
-    this.exactSeekFiber = fiber;
+    this.delayedSeekFiber = fiber;
   }
 
-  private interruptExactSeek(): void {
-    if (this.exactSeekFiber) {
-      Effect.runFork(Fiber.interrupt(this.exactSeekFiber));
-      this.exactSeekFiber = null;
+  private interruptDelayedSeek(): void {
+    if (this.delayedSeekFiber) {
+      Effect.runFork(Fiber.interrupt(this.delayedSeekFiber));
+      this.delayedSeekFiber = null;
     }
   }
 
@@ -331,7 +343,7 @@ export class MpvThumbnailer {
 
         const seek: ThumbnailSeek = { seconds: 0, exact: false };
         const target = yield* this.startWorker(source, seek, isHdrSource);
-        yield* this.awaitFrame(target, seek, true, () => this.isWorkerCurrent());
+        yield* this.awaitFrame(source, target, seek, true);
       }),
   );
 
@@ -364,12 +376,7 @@ export class MpvThumbnailer {
           target = yield* this.startWorker(source, pending, isHdrSource);
         }
 
-        return yield* this.awaitFrame(
-          target,
-          pending,
-          isSettled,
-          () => this.hover.status === "active" && this.isWorkerCurrent(),
-        );
+        return yield* this.awaitFrame(source, target, pending, isSettled);
       }),
   );
 
@@ -379,14 +386,15 @@ export class MpvThumbnailer {
 
   private readonly awaitFrame = Effect.fn("MpvThumbnailer.awaitFrame")(
     (
+      source: string,
       target: ThumbnailTarget,
       seek: ThumbnailSeek,
       isSettled: boolean,
-      isStillWanted: () => boolean,
     ): Effect.Effect<string | null, ThumbnailError> =>
       Effect.gen({ self: this }, function* () {
         const pollFrame = Effect.gen({ self: this }, function* () {
-          if (!isStillWanted()) {
+          // Keep waiting when the pointer leaves: the frame is cached for the next hover.
+          if (!this.isWorkerCurrent()) {
             return Option.some<string | null>(null);
           }
 
@@ -405,14 +413,18 @@ export class MpvThumbnailer {
           // The source can change during the read; its cache has then already been cleared.
           return Option.some(
             this.isWorkerCurrent()
-              ? this.cache.store(seek.seconds, frame, seek.exact && isSettled)
+              ? this.cache.store(
+                  seek.seconds,
+                  frame,
+                  isSettled && (seek.exact || isMpvNetworkSource(source)),
+                )
               : null,
           );
         });
 
         const result = yield* pollFrame.pipe(
           Effect.repeat({
-            schedule: framePollSchedule,
+            schedule: framePollSchedule(source),
             until: Option.isSome,
           }),
           Effect.delay(FRAME_POLL_INTERVAL_MS),
