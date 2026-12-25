@@ -43,6 +43,7 @@ export const OBSERVED_PROPERTIES = [
   ["sid", "int64", "none"],
   ["track-list", "node"],
   ["vf", "string"],
+  ["video-params/primaries", "string", "none"],
   ...AMBIENT_BORDER_OBSERVED_PROPERTIES,
 ] as const satisfies MpvObservableProperty[];
 

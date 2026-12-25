@@ -193,9 +193,11 @@ export function createMpvThumbnailConfig(
   initialSeek: MpvThumbnailSeek,
   isHdrSource: boolean,
 ): MpvConfig {
-  // Tone-mapping runs in float32 on the full-resolution frame, so only HDR sources pay for it.
+  // Runs after downscaling: float32 tone-mapping of a full 4K frame dominates the seek time.
+  // 4:4:4 keeps the full chroma detail of the small frame.
   const toneMappingFilters = isHdrSource
     ? [
+        "format=yuv444p10le",
         "zscale=transfer=linear:npl=100",
         "format=gbrpf32le",
         "tonemap=tonemap=mobius:desat=2",
@@ -203,8 +205,8 @@ export function createMpvThumbnailConfig(
       ]
     : [];
   const videoFilter = [
-    ...toneMappingFilters,
     `scale=w=${target.width}:h=${target.height}:flags=bilinear:force_original_aspect_ratio=decrease:reset_sar=1`,
+    ...toneMappingFilters,
     `pad=w=${target.width}:h=${target.height}:x=(ow-iw)/2:y=(oh-ih)/2:color=black`,
     "format=bgra",
   ].join(",");

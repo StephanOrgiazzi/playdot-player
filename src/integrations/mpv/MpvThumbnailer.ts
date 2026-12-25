@@ -1,10 +1,12 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { Deferred, Effect, Fiber, Option, Queue, Schedule, Schema } from "effect";
 import { createMpvThumbnailConfig, getMpvLoadOptionsForSource } from "./config";
-import { command, destroy, getProperty, init } from "./libmpv-api";
+import { command, destroy, getProperty, init, type MpvObservedPropertyEvent } from "./libmpv-api";
+import { ThumbnailCache } from "./ThumbnailCache";
 
 // tauri-plugin-libmpv keys native mpv handles by windowLabel.
 const THUMBNAIL_WINDOW_LABEL = "thumbnail-worker";
+const COLOR_PRIMARIES_PROPERTY = "video-params/primaries";
 const EXACT_SEEK_DELAY_MS = 120;
 const FRAME_POLL_INTERVAL_MS = 18;
 const MAX_FRAME_POLLS = 40;
@@ -14,18 +16,18 @@ const framePollSchedule = Schedule.spaced(FRAME_POLL_INTERVAL_MS).pipe(
 
 const ThumbnailTarget = Schema.Struct({
   rawPath: Schema.String,
-  imagePath: Schema.String,
   width: Schema.Finite,
   height: Schema.Finite,
 });
 
 interface ThumbnailTarget extends Schema.Schema.Type<typeof ThumbnailTarget> {}
 
-type PendingSeek = {
+type ThumbnailSeek = {
   seconds: number;
   exact: boolean;
-  requestId: number;
 };
+
+type PendingSeek = ThumbnailSeek & { requestId: number };
 
 type WorkerState =
   | { readonly status: "stopped" }
@@ -47,6 +49,7 @@ type Wakeup = Deferred.Deferred<void> | undefined;
 
 type ReconcileStep =
   | { readonly kind: "shutdown" }
+  | { readonly kind: "prewarm"; readonly source: string }
   | { readonly kind: "render"; readonly seek: PendingSeek };
 
 class ThumbnailError extends Schema.TaggedError<ThumbnailError>()("MpvThumbnailer.Error", {
@@ -80,21 +83,28 @@ const ignoreFailure = <A>(effect: Effect.Effect<A, ThumbnailError>): Effect.Effe
   );
 
 // The main player has already probed the source; reuse its colour primaries so the worker
-// knows whether it needs HDR tone-mapping before it decodes anything. When the main player
-// cannot vouch for this source yet, tone-map to be safe: a wasted pass beats a washed-out frame.
-const readIsHdrSource = (source: string): Effect.Effect<boolean> =>
+// knows whether it needs HDR tone-mapping before it decodes anything. Null means the main
+// player cannot vouch for this source yet.
+const readIsHdrSource = (source: string): Effect.Effect<boolean | null> =>
   Effect.all([
     attempt("source path read", () => getProperty("path", "string")),
-    attempt("colour primaries read", () => getProperty("video-params/primaries", "string")),
+    attempt("colour primaries read", () => getProperty(COLOR_PRIMARIES_PROPERTY, "string")),
   ]).pipe(
     Effect.map(([path, primaries]) =>
-      path === source && primaries !== null ? primaries === "bt.2020" : true,
+      path === source && primaries !== null ? primaries === "bt.2020" : null,
     ),
-    Effect.catch((error) => reportError(error).pipe(Effect.as(true))),
+    Effect.catch((error) => reportError(error).pipe(Effect.as(null))),
+  );
+
+// A frame still being decoded for an earlier seek can land after the next one was requested.
+const readIsSeekSettled = (): Effect.Effect<boolean> =>
+  attempt("seek state read", () => getProperty("seeking", "flag", THUMBNAIL_WINDOW_LABEL)).pipe(
+    Effect.map((seeking) => seeking === false),
+    Effect.catch((error) => reportError(error).pipe(Effect.as(false))),
   );
 
 const decodeThumbnailTarget = Schema.decodeUnknownEffect(ThumbnailTarget);
-const decodeBoolean = Schema.decodeUnknownEffect(Schema.Boolean);
+const decodeFrame = Schema.decodeUnknownEffect(Schema.instanceOf(ArrayBuffer));
 
 export class MpvThumbnailer {
   private source: string | null = null;
@@ -103,7 +113,8 @@ export class MpvThumbnailer {
   private readonly listeners = new Set<ThumbnailListener>();
   private currentUrl = "";
   private nextRequestId = 0;
-  private frameSerial = 0;
+  private prewarmRequested = false;
+  private readonly cache = new ThumbnailCache();
   private exactSeekFiber: Fiber.Fiber<void> | null = null;
   private readonly wakeups = Effect.runSync(Queue.unbounded<Wakeup>());
 
@@ -125,7 +136,30 @@ export class MpvThumbnailer {
     }
 
     this.source = source;
+    this.prewarmRequested = false;
     this.clear();
+    this.cache.clear();
+    this.reconcile();
+  }
+
+  observe(event: MpvObservedPropertyEvent): boolean {
+    if (event.name !== COLOR_PRIMARIES_PROPERTY) {
+      return false;
+    }
+
+    if (event.data) {
+      this.prewarm();
+    }
+    return true;
+  }
+
+  /** Starts the worker before the first hover. Network sources stay lazy: it opens a connection. */
+  prewarm(): void {
+    if (!this.source || getMpvLoadOptionsForSource(this.source, "thumbnail")) {
+      return;
+    }
+
+    this.prewarmRequested = true;
     this.reconcile();
   }
 
@@ -136,11 +170,19 @@ export class MpvThumbnailer {
 
     const normalizedSeconds = Math.max(0, seconds);
     const id = ++this.nextRequestId;
+    const cached = this.cache.get(normalizedSeconds);
     this.hover = {
       status: "active",
       id,
-      pending: { seconds: normalizedSeconds, exact: false, requestId: id },
+      pending: cached ? null : { seconds: normalizedSeconds, exact: false, requestId: id },
     };
+    if (cached) {
+      this.emit(cached.url);
+    }
+    if (cached?.isFinal) {
+      this.interruptExactSeek();
+      return;
+    }
     this.scheduleExactSeek(normalizedSeconds, id);
     this.reconcile();
   }
@@ -227,7 +269,13 @@ export class MpvThumbnailer {
     }
 
     const seek = this.takePendingSeek();
-    return seek ? { kind: "render", seek } : null;
+    if (seek) {
+      return { kind: "render", seek };
+    }
+
+    const shouldPrewarm = this.prewarmRequested && this.worker.status === "stopped";
+    this.prewarmRequested = false;
+    return shouldPrewarm && this.source ? { kind: "prewarm", source: this.source } : null;
   }
 
   private reconcileWorker(): Effect.Effect<never> {
@@ -256,6 +304,8 @@ export class MpvThumbnailer {
       while (step) {
         if (step.kind === "shutdown") {
           yield* this.shutdownWorker();
+        } else if (step.kind === "prewarm") {
+          yield* ignoreFailure(this.prewarmWorker(step.source));
         } else {
           const { seek } = step;
           const url = yield* this.renderFrame(seek).pipe(
@@ -270,6 +320,21 @@ export class MpvThumbnailer {
     }),
   );
 
+  // Without known colours the worker would have to guess HDR for the whole file, so skip it.
+  private readonly prewarmWorker = Effect.fn("MpvThumbnailer.prewarmWorker")(
+    (source: string): Effect.Effect<void, ThumbnailError> =>
+      Effect.gen({ self: this }, function* () {
+        const isHdrSource = yield* readIsHdrSource(source);
+        if (isHdrSource === null || source !== this.source) {
+          return;
+        }
+
+        const seek: ThumbnailSeek = { seconds: 0, exact: false };
+        const target = yield* this.startWorker(source, seek, isHdrSource);
+        yield* this.awaitFrame(target, seek, true, () => this.isWorkerCurrent());
+      }),
+  );
+
   private readonly renderFrame = Effect.fn("MpvThumbnailer.renderFrame")(
     (pending: PendingSeek): Effect.Effect<string | null, ThumbnailError> =>
       Effect.gen({ self: this }, function* () {
@@ -279,8 +344,10 @@ export class MpvThumbnailer {
         }
 
         let target: ThumbnailTarget;
+        let isSettled = true;
         if (this.worker.status === "ready") {
           target = this.worker.target;
+          isSettled = yield* readIsSeekSettled();
           yield* attempt("frame discard", () =>
             invoke("discard_thumbnail_frame", { rawPath: target.rawPath }),
           );
@@ -292,39 +359,55 @@ export class MpvThumbnailer {
             ),
           );
         } else {
-          target = yield* this.startWorker(source, pending);
+          // Tone-map when unsure: a wasted pass beats a washed-out frame.
+          const isHdrSource = (yield* readIsHdrSource(source)) ?? true;
+          target = yield* this.startWorker(source, pending, isHdrSource);
         }
 
-        const isStillWanted = (): boolean =>
-          this.hover.status === "active" &&
-          this.worker.status === "ready" &&
-          this.worker.source === this.source;
+        return yield* this.awaitFrame(
+          target,
+          pending,
+          isSettled,
+          () => this.hover.status === "active" && this.isWorkerCurrent(),
+        );
+      }),
+  );
 
+  private isWorkerCurrent(): boolean {
+    return this.worker.status === "ready" && this.worker.source === this.source;
+  }
+
+  private readonly awaitFrame = Effect.fn("MpvThumbnailer.awaitFrame")(
+    (
+      target: ThumbnailTarget,
+      seek: ThumbnailSeek,
+      isSettled: boolean,
+      isStillWanted: () => boolean,
+    ): Effect.Effect<string | null, ThumbnailError> =>
+      Effect.gen({ self: this }, function* () {
         const pollFrame = Effect.gen({ self: this }, function* () {
           if (!isStillWanted()) {
             return Option.some<string | null>(null);
           }
 
-          const readyPayload = yield* attempt("frame promotion", () =>
-            invoke<boolean>("promote_thumbnail_frame", {
-              rawPath: target.rawPath,
-              imagePath: target.imagePath,
-            }),
+          const framePayload = yield* attempt("frame read", () =>
+            invoke<ArrayBuffer>("take_thumbnail_frame", { rawPath: target.rawPath }),
           );
-          const ready = yield* decodeBoolean(readyPayload).pipe(
+          const frame = yield* decodeFrame(framePayload).pipe(
             Effect.mapError(
-              (cause) =>
-                new ThumbnailError({ operation: "frame promotion response decoding", cause }),
+              (cause) => new ThumbnailError({ operation: "frame response decoding", cause }),
             ),
           );
-          if (ready) {
-            this.frameSerial += 1;
-            return Option.some<string | null>(
-              `${convertFileSrc(target.imagePath)}?frame=${this.frameSerial}`,
-            );
+          if (frame.byteLength === 0) {
+            return Option.none<string | null>();
           }
 
-          return Option.none<string | null>();
+          // The source can change during the read; its cache has then already been cleared.
+          return Option.some(
+            this.isWorkerCurrent()
+              ? this.cache.store(seek.seconds, frame, seek.exact && isSettled)
+              : null,
+          );
         });
 
         const result = yield* pollFrame.pipe(
@@ -339,7 +422,11 @@ export class MpvThumbnailer {
   );
 
   private readonly startWorker = Effect.fn("MpvThumbnailer.startWorker")(
-    (source: string, initialSeek: PendingSeek): Effect.Effect<ThumbnailTarget, ThumbnailError> =>
+    (
+      source: string,
+      initialSeek: ThumbnailSeek,
+      isHdrSource: boolean,
+    ): Effect.Effect<ThumbnailTarget, ThumbnailError> =>
       Effect.gen({ self: this }, function* () {
         const targetPayload = yield* attempt("target creation", () =>
           invoke<ThumbnailTarget>("create_thumbnail_target"),
@@ -349,7 +436,6 @@ export class MpvThumbnailer {
             (cause) => new ThumbnailError({ operation: "target response decoding", cause }),
           ),
         );
-        const isHdrSource = yield* readIsHdrSource(source);
         this.worker = { status: "starting", source, target, mpvInitialized: false };
 
         const config = createMpvThumbnailConfig(target, initialSeek, isHdrSource);
@@ -382,10 +468,7 @@ export class MpvThumbnailer {
       }
       yield* ignoreFailure(
         attempt("target removal", () =>
-          invoke("remove_thumbnail_target", {
-            rawPath: worker.target.rawPath,
-            imagePath: worker.target.imagePath,
-          }),
+          invoke("remove_thumbnail_target", { rawPath: worker.target.rawPath }),
         ),
       );
     }),

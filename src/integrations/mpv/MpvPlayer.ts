@@ -335,7 +335,7 @@ export class MpvPlayer {
         void this.svpFilterWriter.write(undefined).catch(() => undefined);
         return;
       }
-      if (this.ambientBorder.observe(event)) {
+      if (this.thumbnailer.observe(event) || this.ambientBorder.observe(event)) {
         return;
       }
       if (
