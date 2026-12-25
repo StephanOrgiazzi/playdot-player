@@ -7,6 +7,7 @@ import type { TitlebarPointerDown } from "@features/playerChrome/types";
 import { useBlurActiveControlWhenChromeHidden } from "@features/playerChrome/useBlurActiveControlWhenChromeHidden";
 import { useAutoHiddenFlag } from "@features/playerChrome/useAutoHiddenFlag";
 import { useTitlebarDrag } from "@features/playerChrome/useTitlebarDrag";
+import { useRoundedWindow } from "@features/roundedWindow/useRoundedWindow";
 import { useGlobalShortcuts } from "@features/shortcuts/useGlobalShortcuts";
 import type { ToastState } from "@features/toaster/types";
 import { useToastAutoHide } from "@features/toaster/useToastEffects";
@@ -129,6 +130,7 @@ export function usePlayerController(): PlayerScreenProps {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const { isFullscreen, syncWindowState } = useWindowStateSync();
+  const { roundedCornerPercent, cycleRoundedCorners } = useRoundedWindow(setToast);
   const { isControlDockHovered, handleControlDockMouseEnter, handleControlDockMouseLeave } =
     useControlDockHoverState();
   const {
@@ -303,6 +305,7 @@ export function usePlayerController(): PlayerScreenProps {
     toggleFullscreen,
     toggleMute,
     togglePlayPause,
+    cycleRoundedCorners,
   });
 
   return {
@@ -311,6 +314,7 @@ export function usePlayerController(): PlayerScreenProps {
     error,
     toast,
     isFullscreen,
+    roundedCornerPercent,
     isFsrEnabled,
     isAmbientBorderEnabled,
     isAudioNormalizerEnabled,

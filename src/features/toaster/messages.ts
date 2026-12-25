@@ -113,3 +113,9 @@ export function createTrackToast(
     `Subtitles: ${getTrackLabel(selectedTrack, "Off")}${counter ? ` ${counter}` : ""}`,
   );
 }
+
+export function createRoundedCornersToast(radiusPercent: number): ToastState {
+  return createToast(
+    radiusPercent === 0 ? "Rounded corners off" : `Rounded corners ${radiusPercent}%`,
+  );
+}
