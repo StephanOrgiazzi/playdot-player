@@ -135,5 +135,6 @@ test("downscales HDR frames before tone-mapping them", () => {
   const filter = String(
     createMpvThumbnailConfig(target, { seconds: 0, exact: false }, true).initialOptions?.vf,
   );
+  expect(filter).toContain(":out_color_matrix=bt2020nc,");
   expect(filter.indexOf("scale=w=240")).toBeLessThan(filter.indexOf("tonemap="));
 });

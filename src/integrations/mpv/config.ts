@@ -204,8 +204,11 @@ export function createMpvThumbnailConfig(
         "zscale=primaries=bt709:transfer=iec61966-2-1",
       ]
     : [];
+  // Dolby Vision graphs start with an unknown matrix, which scale would pass on to zscale: it then
+  // rejects every frame.
+  const scaleColorOption = isHdrSource ? ":out_color_matrix=bt2020nc" : "";
   const videoFilter = [
-    `scale=w=${target.width}:h=${target.height}:flags=bilinear:force_original_aspect_ratio=decrease:reset_sar=1`,
+    `scale=w=${target.width}:h=${target.height}:flags=bilinear:force_original_aspect_ratio=decrease:reset_sar=1${scaleColorOption}`,
     ...toneMappingFilters,
     `pad=w=${target.width}:h=${target.height}:x=(ow-iw)/2:y=(oh-ih)/2:color=black`,
     "format=bgra",
