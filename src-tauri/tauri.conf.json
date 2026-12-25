@@ -30,7 +30,7 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": ["$TEMP/playdot-player-artwork-*", "$TEMP/playdot-player-thumbnail-*"]
+        "scope": ["$TEMP/playdot-player-artwork-*"]
       },
       "csp": null
     }

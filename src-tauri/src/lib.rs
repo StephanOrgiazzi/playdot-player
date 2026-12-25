@@ -55,7 +55,7 @@ pub fn run() {
             svp::resolve_svp_integration,
             thumbnail_frame::create_thumbnail_target,
             thumbnail_frame::discard_thumbnail_frame,
-            thumbnail_frame::promote_thumbnail_frame,
+            thumbnail_frame::take_thumbnail_frame,
             thumbnail_frame::remove_thumbnail_target
         ])
         .run(tauri::generate_context!())

@@ -4,13 +4,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::ipc::Response;
 
 pub const THUMBNAIL_WIDTH: u32 = 240;
 pub const THUMBNAIL_HEIGHT: u32 = 135;
 
 const THUMBNAIL_PREFIX: &str = "playdot-player-thumbnail-";
 const RAW_SUFFIX: &str = ".bgra";
-const IMAGE_SUFFIX: &str = ".bmp";
 const BMP_HEADER_BYTES: usize = 54;
 static TARGET_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -18,7 +18,6 @@ static TARGET_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[serde(rename_all = "camelCase")]
 pub struct ThumbnailTarget {
     raw_path: String,
-    image_path: String,
     width: u32,
     height: u32,
 }
@@ -35,11 +34,9 @@ pub fn create_thumbnail_target() -> Result<ThumbnailTarget, String> {
         now.as_nanos()
     );
     let raw_path = std::env::temp_dir().join(format!("{name}{RAW_SUFFIX}"));
-    let image_path = std::env::temp_dir().join(format!("{name}{IMAGE_SUFFIX}"));
 
     Ok(ThumbnailTarget {
         raw_path: raw_path.to_string_lossy().into_owned(),
-        image_path: image_path.to_string_lossy().into_owned(),
         width: THUMBNAIL_WIDTH,
         height: THUMBNAIL_HEIGHT,
     })
@@ -54,14 +51,15 @@ pub async fn discard_thumbnail_frame(raw_path: String) -> Result<(), String> {
     .await
 }
 
+/// Consumes the pending frame as BMP bytes; the response is empty until one is complete.
 #[tauri::command]
-pub async fn promote_thumbnail_frame(raw_path: String, image_path: String) -> Result<bool, String> {
-    run_blocking(move || promote_thumbnail_frame_blocking(raw_path, image_path)).await
+pub async fn take_thumbnail_frame(raw_path: String) -> Result<Response, String> {
+    let image = run_blocking(move || take_thumbnail_frame_blocking(raw_path)).await?;
+    Ok(Response::new(image.unwrap_or_default()))
 }
 
-fn promote_thumbnail_frame_blocking(raw_path: String, image_path: String) -> Result<bool, String> {
+fn take_thumbnail_frame_blocking(raw_path: String) -> Result<Option<Vec<u8>>, String> {
     let raw_path = validate_target_path(&raw_path, RAW_SUFFIX)?;
-    let image_path = validate_target_path(&image_path, IMAGE_SUFFIX)?;
     let pending_path = raw_path.with_extension("pending.bgra");
     remove_if_exists(&pending_path)?;
 
@@ -73,7 +71,7 @@ fn promote_thumbnail_frame_blocking(raw_path: String, image_path: String) -> Res
                 ErrorKind::NotFound | ErrorKind::PermissionDenied
             ) =>
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(error) => return Err(error.to_string()),
     }
@@ -82,29 +80,23 @@ fn promote_thumbnail_frame_blocking(raw_path: String, image_path: String) -> Res
     remove_if_exists(&pending_path)?;
     let required_size = (THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4) as usize;
     if pixels.len() != required_size {
-        return Ok(false);
+        return Ok(None);
     }
 
-    let next_image_path = image_path.with_extension("next.bmp");
     let mut image = create_bmp_header(required_size);
     image.extend_from_slice(&pixels);
-    fs::write(&next_image_path, image).map_err(|error| error.to_string())?;
-    fs::rename(next_image_path, image_path).map_err(|error| error.to_string())?;
-    Ok(true)
+    Ok(Some(image))
 }
 
 #[tauri::command]
-pub async fn remove_thumbnail_target(raw_path: String, image_path: String) -> Result<(), String> {
-    run_blocking(move || remove_thumbnail_target_blocking(raw_path, image_path)).await
+pub async fn remove_thumbnail_target(raw_path: String) -> Result<(), String> {
+    run_blocking(move || remove_thumbnail_target_blocking(raw_path)).await
 }
 
-fn remove_thumbnail_target_blocking(raw_path: String, image_path: String) -> Result<(), String> {
+fn remove_thumbnail_target_blocking(raw_path: String) -> Result<(), String> {
     let raw_path = validate_target_path(&raw_path, RAW_SUFFIX)?;
-    let image_path = validate_target_path(&image_path, IMAGE_SUFFIX)?;
     remove_if_exists(&raw_path)?;
-    remove_if_exists(&raw_path.with_extension("pending.bgra"))?;
-    remove_if_exists(&image_path)?;
-    remove_if_exists(&image_path.with_extension("next.bmp"))
+    remove_if_exists(&raw_path.with_extension("pending.bgra"))
 }
 
 async fn run_blocking<T>(
@@ -165,17 +157,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn promotes_complete_bgra_frame_to_top_down_bmp() {
+    fn takes_complete_bgra_frame_as_top_down_bmp() {
         let target = create_thumbnail_target().expect("target should be created");
         let pixel_size = (THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 4) as usize;
         fs::write(&target.raw_path, vec![7_u8; pixel_size]).expect("raw frame should be written");
 
-        let promoted =
-            promote_thumbnail_frame_blocking(target.raw_path.clone(), target.image_path.clone())
-                .expect("frame should promote");
-        let bmp = fs::read(&target.image_path).expect("bmp should be readable");
+        let bmp = take_thumbnail_frame_blocking(target.raw_path.clone())
+            .expect("frame should be read")
+            .expect("frame should be complete");
 
-        assert!(promoted);
         assert_eq!(bmp.len(), BMP_HEADER_BYTES + pixel_size);
         assert_eq!(&bmp[0..2], b"BM");
         assert_eq!(
@@ -183,27 +173,21 @@ mod tests {
             -(THUMBNAIL_HEIGHT as i32)
         );
         assert_eq!(bmp[BMP_HEADER_BYTES], 7);
-
-        remove_thumbnail_target_blocking(target.raw_path, target.image_path)
-            .expect("target should be removed");
+        assert!(!Path::new(&target.raw_path).exists());
     }
 
     #[test]
-    fn rejects_incomplete_frames_without_publishing_an_image() {
+    fn rejects_incomplete_frames() {
         let target = create_thumbnail_target().expect("target should be created");
         fs::write(&target.raw_path, [7_u8; 16]).expect("raw frame should be written");
 
-        let promoted =
-            promote_thumbnail_frame_blocking(target.raw_path.clone(), target.image_path.clone())
-                .expect("incomplete frame should be handled");
+        let frame = take_thumbnail_frame_blocking(target.raw_path.clone())
+            .expect("incomplete frame should be handled");
 
-        assert!(!promoted);
-        assert!(!Path::new(&target.image_path).exists());
+        assert!(frame.is_none());
         assert!(!Path::new(&target.raw_path)
             .with_extension("pending.bgra")
             .exists());
-        remove_thumbnail_target_blocking(target.raw_path, target.image_path)
-            .expect("target should be removed");
     }
 
     #[test]
